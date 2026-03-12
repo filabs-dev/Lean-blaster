@@ -68,6 +68,11 @@ structure OptimizeOptions where
   -/
   inFunApp : Bool := false
 
+  /-- When flag is set to `true` the rewriting cache is not updated with any rewriting optimization
+      Only Hashconsing is applied for maximum sharing.
+  -/
+  skipRewriteCache : Bool := false
+
   /-- Keep track of the analysis Step reached for bmc and k-induction. -/
   mcDepth : Nat
 
@@ -76,7 +81,7 @@ structure OptimizeOptions where
 
 
 instance : Inhabited OptimizeOptions where
-  default := { normalizeFunCall := true, inFunApp := false, mcDepth := 0, solverOptions := default }
+  default := { normalizeFunCall := true, inFunApp := false, skipRewriteCache := false, mcDepth := 0, solverOptions := default }
 
 inductive MatchEntry where
   /-- instanitated alternative arguments for current match pattern when discriminator matches pattern -/
@@ -85,11 +90,18 @@ inductive MatchEntry where
   | NotEqPattern
  deriving Repr
 
+structure BetaLambda where
+  /-- beta reduced lambda expression with MVarId as applied arguments. -/
+  betaReduced : Expr
+  /-- MVarId expressions used as applied arguments -/
+  mvarArgs : Array Expr
+
 abbrev HypothesisMap := Std.HashMap Lean.Expr Lean.Expr
 abbrev RewriteCacheMap := Std.HashMap Lean.Expr Lean.Expr
 abbrev MatchEntryMap := Std.HashMap Lean.Expr MatchEntry -- with key corresponding to a match pattern
 abbrev MatchContextMap := Std.HashMap Lean.Expr MatchEntryMap  -- with key corresponding to a match discriminator
 abbrev EqualityMap := Std.HashMap Lean.Expr Lean.Expr -- with key corresponding to expression to be replaced.
+abbrev BetaLambdaMap := Std.HashMap (Lean.Expr × Nat) BetaLambda -- with Nat corresponding to number of args applied to lambda expression.
 
 /-- Type to keep hypothesis context -/
 structure HypothesisContext where
@@ -187,6 +199,9 @@ structure MemoizeEnv where
   /-- Cache memoizing isType result. -/
   isTypeCache : Std.HashMap Lean.Expr Bool
 
+  /-- Cache memoizing betaLambda. -/
+  betaLambdaCache : BetaLambdaMap
+
 instance : Inhabited MemoizeEnv where
   default :=
   { isRecFunCache := Std.HashMap.emptyWithCapacity,
@@ -206,6 +221,7 @@ instance : Inhabited MemoizeEnv where
     isMatchToIte := Std.HashMap.emptyWithCapacity,
     isNotFunCache := Std.HashMap.emptyWithCapacity,
     isTypeCache := Std.HashMap.emptyWithCapacity,
+    betaLambdaCache := Std.HashMap.emptyWithCapacity
   }
 
 structure LocalDeclContext where
@@ -539,6 +555,31 @@ def setNormalizeFunCall (b : Bool) : TranslateEnvT Unit := do
 def setInFunApp (b : Bool) : TranslateEnvT Unit := do
   modify (fun env => { env with optEnv.options.inFunApp := b })
 
+/-- Return `true` if optimize option `inFunApp` is set to `true`. -/
+def isInFunApp : TranslateEnvT Bool :=
+  return (← get).optEnv.options.inFunApp
+
+/-- set optimize option `skipRewriteCache` to `b`. -/
+def setSkipRewriteCache (b : Bool) : TranslateEnvT Unit := do
+  modify (fun env => { env with optEnv.options.skipRewriteCache := b})
+
+/-- Return `true` if optimize option `skipRewriteCache` is set to `true`. -/
+def isSkipRewriteCache : TranslateEnvT Bool :=
+  return (← get).optEnv.options.skipRewriteCache
+
+/-- Determine the resetCacheFlag, by performing the following:
+     - When isSkipRewriteCache (i.e., skip flag already set)
+        - return `false`
+     - Otherwise:
+        - set skipRewriteCache flag to `true`
+        - return `true`
+-/
+def getResetCacheFlag : TranslateEnvT Bool := do
+  if ← isSkipRewriteCache then return false
+  else
+    setSkipRewriteCache true
+    return true
+
 @[always_inline, inline]
 def updateHypothesis (h : HypothesisContext) (localCache : RewriteCacheMap) : TranslateEnvT Unit := do
   modify (fun env => { env with optEnv.hypothesisContext := h, optEnv.localRewriteCache := localCache})
@@ -620,10 +661,6 @@ def withTranslatePattern (h : Std.HashSet FVarId) (f: TranslateEnvT α) : Transl
 def isOptimizeRecCall : TranslateEnvT Bool :=
   return (← get).optEnv.options.normalizeFunCall
 
-/-- Return `true` if optimize option `inFunApp` is set to `true`. -/
-def isInFunApp : TranslateEnvT Bool :=
-  return (← get).optEnv.options.inFunApp
-
 @[always_inline, inline]
 def findGlobalCache (a : Expr) : TranslateEnvT (Option Expr) := do
  return (← get).optEnv.globalRewriteCache.get? a
@@ -670,7 +707,9 @@ def mkExpr (a : Expr) (cacheResult := true) : TranslateEnvT Expr := do
    match (← findGlobalCache a) with
    | some a' => return a'
    | none => do
-       if cacheResult then updateGlobalRewriteCache a a
+       if cacheResult then
+         updateGlobalRewriteCache a a
+         updateLocalRewriteCache a a
        return a
 
 /-- Return `true` only when both hypothesisMap and matchInContext are empty and isRefHyp flag is not set -/
@@ -1418,6 +1457,93 @@ def isInductiveTypeExpr (e : Expr) : TranslateEnvT Bool := do
  match e.getAppFn with -- keeping mdata here is necessary
  | Expr.const n l => isInductiveType n l
  | _ => return false
+
+
+structure MVarIdDecl where
+  mvarId : MVarId
+  decl : MetavarDecl
+  value : Expr
+
+abbrev MVarIdDecls := Array MVarIdDecl
+
+structure BetaLambdaResult where
+  /-- beta reduced lambda expression with MVarId as applied arguments. -/
+  betaReduced : Expr
+
+  /-- previous meta variable assignment when beta lambda result is in cache. -/
+  prevMVarIdDecls : Option MVarIdDecls
+
+
+instance : HAppend (Option MVarIdDecls) (Option MVarIdDecls) (Option MVarIdDecls) where
+  hAppend
+   | none, none => none
+   | none, x => x
+   | x, none => x
+   | some a, some b => some (a ++ b)
+
+
+/-- If `e` is a lambda expression, than "beta-reduce" it using assigned meta-variables w.r.t. `args` such that:
+    - let types ← getLambdaBinderInstantiatedTypes e args
+    - When `(e, types.size) := beta ∈ betaLambdaCache`:
+         - Save previous declaration of all meta-variables in beta.mvarArgs, i.e.,
+            - let decls ← beta.mvarArgs.mapM (λ m => return ⟨m.mvarId!, ← m.mvarId!.getDecl, ← getAssignment m.mvarId!⟩)
+         - ∀ i ∈ [0..beta.mvarArgs.size - 1],
+             - set type of meta-variable beta.mvarArgs[i] to types[i]
+             - assign meta-variable beta.mvarArgs[i] to args[i]
+         - return { betaReduced := beta.betaReduced, prevMVarIdDecls := some decls }
+    - Otherwise:
+        - Create new meta-variables for applied args, i.e.,:
+            - let mvars ← types.mapM (λ t => mkFreshExprMVar (some t))
+         - ∀ i ∈ [0..mvars.size - 1],
+             - set type of meta-variable mvars[i] to types[i]
+             - assign meta-variable mvars[i] to args[i]
+         - beta reduced e with mvars, i.e.,
+             - let betaExpr := betaLambda e mvars
+         - Add `(e, types.size) := betaExpr` to betaLambdaCache
+         - return { betaReduced := betaExpr, prevMVarIdDecls := none }
+-/
+def betaLambdaEnv (e : Expr) (args : Array Expr) : TranslateEnvT BetaLambdaResult := do
+  let types ← getLambdaBinderInstantiatedTypes e args
+  let betaRes ← getBetaReduce e types args
+  if types.size < args.size then
+     return { betaRes with betaReduced := mkAppN betaRes.betaReduced (args.extract types.size args.size) }
+  else return betaRes
+
+  where
+    getBetaReduce (e : Expr) (types : Array Expr) (args : Array Expr) : TranslateEnvT BetaLambdaResult := do
+      let handleMVar (mvarId : MVarId) (type : Expr) (val : Expr) : TranslateEnvT Unit := do
+        modifyMCtx fun m =>
+            let decl := m.getDecl mvarId
+            { m with eAssignment := m.eAssignment.insert mvarId val
+                     decls := m.decls.insert mvarId { decl with type := type, depth := m.depth } }
+      let getAssignment (mvarId : MVarId) : TranslateEnvT Expr := do
+          match (← getExprMVarAssignment? mvarId) with
+          | none => throwEnvError "betaLambdaEnv: value expected for mvar {mvarId}"
+          | some e => return e
+      let assignMVars' (mvars : Array Expr) (types : Array Expr) (val : Array Expr) : TranslateEnvT Unit := do
+        for h : i in [:mvars.size] do
+          handleMVar mvars[i].mvarId! types[i]! val[i]!
+      let assignMVars (mvars : Array Expr) (types : Array Expr) (val : Array Expr) : TranslateEnvT MVarIdDecls := do
+        let decls ← mvars.mapM (λ m => return ⟨m.mvarId!, ← m.mvarId!.getDecl, ← getAssignment m.mvarId!⟩)
+        assignMVars' mvars types val
+        return decls
+      match (← get).optEnv.memCache.betaLambdaCache.get? (e, types.size) with
+      | some b =>
+          -- assign mvars with types and value
+          let decls ← assignMVars b.mvarArgs types args
+          return {betaReduced := b.betaReduced, prevMVarIdDecls := decls}
+      | none =>
+          let mvars ← types.mapM (λ t => mkFreshExprMVar (some t))
+          let betaExpr := betaLambda e mvars
+          -- update cache
+          let betaDecl := { betaReduced := betaExpr, mvarArgs := mvars }
+          modify (fun env => { env with
+                                 optEnv.memCache.betaLambdaCache :=
+                                 env.optEnv.memCache.betaLambdaCache.insert (e, types.size) betaDecl })
+          -- assign mvars with types and value
+          assignMVars' mvars types args
+          return {betaReduced := betaExpr, prevMVarIdDecls := none }
+
 
 inductive ResolveTypeStack where
  | InitExpr (t : Expr) : ResolveTypeStack

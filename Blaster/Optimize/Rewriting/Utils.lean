@@ -465,6 +465,7 @@ def getFunBodyAux? (f : Expr) : TranslateEnvT (Option Expr) := do
         else return none
 
   | Expr.proj .. => reduceProj? f  -- case when f is a function defined in a class instance
+
   | _ => return none
 
 /-- Return `true` if the given type expression `t` (e.g., obtained via `inferType`)
@@ -566,23 +567,25 @@ def isNotFoldable
      - f is not an undefined type class function
      - f is not a match application
 -/
-def getUnfoldFunDef? (f: Expr) (args: Array Expr) : TranslateEnvT (Option Expr) := withLocalContext $ do
+def getUnfoldFunDef? (f: Expr) (args: Array Expr) : TranslateEnvT (Option BetaLambdaResult) := withLocalContext $ do
  if (← isNotFoldable f args) then return none
  match ← getFunBody f with
  | some fbody =>
-    let reduced := betaLambda fbody args
+    let betaRes ← betaLambdaEnv fbody args
+    let reduced := betaRes.betaReduced
     if (← isUndefinedClassFunApp reduced)
     then return none
     else
       -- check if reduced application is an instance class function
       let f' := reduced.getAppFn'
       if Expr.isProj f' then
-        match ← getFunBody f' with
-        | some fbody' => return betaLambda fbody' reduced.getAppArgs
-        | none => return reduced -- structure projection case
-      else return reduced
+        match ← getFunBodyAux? f' with -- skip cache due to potential mvar
+        | some fbody' =>
+           let betaRes' ← betaLambdaEnv fbody' reduced.getAppArgs
+           return some { betaRes' with prevMVarIdDecls := betaRes.prevMVarIdDecls ++ betaRes'.prevMVarIdDecls}
+        | none => return betaRes -- structure projection case
+      else return betaRes
  | none => return none
-
 
 /-- Unfold an opaque relation function up to its base definition
     Assume that `f` corresponds to an opaque relation function on first call.

@@ -153,10 +153,10 @@ def testOptimizeImp : CommandElab := fun stx => do
    -- create a local declaration name for the test case
    let m ← getMainModule
    withDeclName (m ++ name.toName) $ do
-     let actual ← callOptimize sOpts t1
-     let expected' := removeAnnotations (← parseTerm t2)
      -- keep the current name generator and restore it afterwards
      let ngen ← getNGen
+     let actual ← callOptimize sOpts t1
+     let expected' := removeAnnotations (← parseTerm t2)
      let expected ← if normNatFlag then normNatLitAndLambdaBeta expected' else pure expected'
      -- restore name generator
      setNGen ngen

@@ -15,8 +15,8 @@ namespace Blaster.Optimize
 -- TODO: update formalization with inference rule style notation.
 partial def optimizeExprAux (stack : List OptimizeStack) : TranslateEnvT Expr := do
   match stack with
-  | .InitOptimizeExpr e :: xs =>
-      match (← isInOptimizeEnvCache e xs) with
+  | .InitOptimizeExpr e resetCacheFlag mvarDecls :: xs =>
+      match (← isInOptimizeEnvCache e xs resetCacheFlag mvarDecls) with
       | Sum.inl i_stack =>
           -- trace[Optimize.expr] "optimizing {← ppExpr e}"
           match e with
@@ -52,7 +52,9 @@ partial def optimizeExprAux (stack : List OptimizeStack) : TranslateEnvT Expr :=
              -- check if f is a lambda term
              if f.isLambda then
                -- perform beta reduction and apply optimization
-               optimizeExprAux (.InitOptimizeExpr (betaLambda f ras) :: i_stack)
+               let resetCacheFlag ← getResetCacheFlag
+               let betaRes ← withLocalContext $ do betaLambdaEnv f ras
+               optimizeExprAux (.InitOptimizeExpr betaRes.betaReduced resetCacheFlag betaRes.prevMVarIdDecls :: i_stack)
              else
                -- set inFunApp flag before optimizing `f`
                setInFunApp true
@@ -92,7 +94,7 @@ partial def optimizeExprAux (stack : List OptimizeStack) : TranslateEnvT Expr :=
            optimizeExprAux (condOpt :: .DiteChoiceWaitForCond f args pInfo startIdx :: xs)
          else if let some mInfo ← isMatcher? f then
             -- try match reduction rule first to avoid unnecessary optimization on discriminators
-            if let some r ← matchReduction? f args mInfo then
+            if let some r ← matchReduction? f args mInfo (resolveDiscrMVars := true) then
               optimizeExprAux (.InitOptimizeExpr r :: xs)
             else
               -- applying choice reduction and match constant propagation to
@@ -130,13 +132,16 @@ partial def optimizeExprAux (stack : List OptimizeStack) : TranslateEnvT Expr :=
          -- try to reduce app if all params are constructors
          else if let some re ← reduceApp? f args then
            -- trace[Optimize.reduceApp] "application reduction {reprStr f} {reprStr args} => {reprStr re}"
-           optimizeExprAux (.InitOptimizeExpr re :: xs)
+           let resetCacheFlag ← getResetCacheFlag
+           optimizeExprAux (.InitOptimizeExpr re.betaReduced resetCacheFlag re.prevMVarIdDecls :: xs)
          -- unfold non-recursive and non-opaque functions
          -- NOTE: beta reduction performed by getUnfoldFunDef? when rf is a lambda term
          -- NOTE: we can only unfold once all parameters have been optimized.
-         else if let some fdef ← getUnfoldFunDef? f args then
+         else if let some r ← getUnfoldFunDef? f args then
            -- trace[Optimize.unfoldDef] "unfolding function definition {reprStr f} {reprStr args} => {reprStr fdef}"
-           optimizeExprAux (.InitOptimizeExpr fdef :: xs)
+           let fdef := r.betaReduced
+           let resetCacheFlag ← if fdef.hasMVar then getResetCacheFlag else pure false
+           optimizeExprAux (.InitOptimizeExpr fdef resetCacheFlag r.prevMVarIdDecls :: xs)
          -- normalizing partially apply function after unfolding non-opaque functions
          else if let some pe ← normPartialFun? f args then
            -- trace[Optimize.normPartial] "normalizing partial function {reprStr f} {reprStr args} => {reprStr pe}"
@@ -198,24 +203,6 @@ partial def optimizeExprAux (stack : List OptimizeStack) : TranslateEnvT Expr :=
             | throwEnvError "normMVar: assignment expected for meta variable {e} !!!"
       return .InitOptimizeExpr v :: stack
 
-    /-- Given a function `f := Expr const n l` perform the following:
-         - When `n := mInfo ∈ isMatcherCache` (i.e., match info already optimized)
-             - return `none`
-         - When let some mInfo ← getMatcherRecInfo? n l (i.e., f's generic instance not optimized)
-             - return `some $ Sum.inr (mInfo, matchFun)`
-         - Otherwise `none`
-    -/
-    @[always_inline, inline]
-    hasUnOptMatchInfo? (f : Expr) : TranslateEnvT (Option (MatcherRecInfo × Expr)) := do
-      if (← isMatcher? f).isSome then return none -- already optimized
-      else if let Expr.const n l := f then
-        if let some mInfo ← getMatcherRecInfo? n l then
-          let cInfo ← getConstEnvInfo n
-          let matchFun ← instantiateValueLevelParams cInfo l
-          return some (mInfo, matchFun)
-        else return none
-      else return none
-
     @[always_inline, inline]
     inlineLet (v : Expr) (body : Expr) (stack : List OptimizeStack) : List OptimizeStack :=
       (.InitOptimizeExpr v :: .LetWaitForValue body :: stack)
@@ -227,10 +214,14 @@ partial def optimizeExprAux (stack : List OptimizeStack) : TranslateEnvT Expr :=
         .InitOptimizeExpr t :: .LambdaWaitForType n bi b inDite :: xs
 
     @[always_inline, inline]
-    optimizeDiteArg (e : Expr) (stack : List OptimizeStack) : List OptimizeStack :=
+    optimizeDiteArg (e : Expr) (stack : List OptimizeStack) : TranslateEnvT (List OptimizeStack) := do
       match e with
-      | Expr.lam n t b bi => optimizeLambda n t b bi stack (inDite := true)
-      | _ => .InitOptimizeExpr e :: stack
+      | Expr.lam n t b bi => return optimizeLambda n t b bi stack (inDite := true)
+      | Expr.mvar mvarId =>
+            let some v ← getExprMVarAssignment? mvarId
+                | throwEnvError "optimizeDiteArg: assignment expected for meta variable {mvarId} !!!"
+            optimizeDiteArg v stack
+      | _ => return .InitOptimizeExpr e :: stack
 
     @[always_inline, inline]
     optimizeExplicitArgs
@@ -242,7 +233,7 @@ partial def optimizeExprAux (stack : List OptimizeStack) : TranslateEnvT Expr :=
          -- skipping optimization for Blaster.dite' cond as already performed by choice reduction on dite
          return (.AppOptimizeExplicitArgs f args (idx + 1) stopIdx pInfo mInfo :: nxtStack)
         else if idx == 2 || idx == 3
-        then return optimizeDiteArg args[idx]! stack
+        then optimizeDiteArg args[idx]! stack
         else return (.InitOptimizeExpr args[idx]! :: stack)
       else if let some argInfo := mInfo then
          if idx >= argInfo.getFirstDiscrPos && idx < argInfo.getFirstAltPos then
@@ -303,12 +294,8 @@ def Optimize.main (e : Expr) : TranslateEnvT Expr := do
     NOTE: This function is to be used only by callOptimize in package Test.
 -/
 def command (sOpts: BlasterOptions) (e : Expr) : MetaM (Expr × TranslateEnv) := do
-  -- keep the current name generator and restore it afterwards
-  let ngen ← getNGen
   let env := {(default : TranslateEnv) with optEnv.options.solverOptions := sOpts}
   let res ← Optimize.main e|>.run env
-  -- restore name generator
-  setNGen ngen
   return res
 
 

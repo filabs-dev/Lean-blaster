@@ -32,28 +32,28 @@ namespace Blaster.Optimize
      - Otherwise:
          - return none
 -/
-def reduceApp? (f : Expr) (args: Array Expr) : TranslateEnvT (Option Expr) := withLocalContext $ do
+def reduceApp? (f : Expr) (args: Array Expr) : TranslateEnvT (Option BetaLambdaResult) := withLocalContext $ do
  if let some r ← isOpaqueRecReduction? f args then return r
  if (← isOpaqueFunExpr f args) then return none
  if let some r ← isFunRecReduction? f args then return r
  return none
 
  where
-   isOpaqueRecReduction? (f : Expr) (args : Array Expr) : TranslateEnvT (Option Expr) := do
+   isOpaqueRecReduction? (f : Expr) (args : Array Expr) : TranslateEnvT (Option BetaLambdaResult) := do
      if !(← isOpaqueRecFun f args) then return none
      if !(← allExplicitParamsAreCtor f args) then return none
      let some auxFun ← unfoldOpaqueFunDef f args | return none
      let some fbody ← getFunBody auxFun.getAppFn'
        | throwEnvError "reduceApp?: recursive function body expected for {reprStr f}"
-     return (betaLambda fbody auxFun.getAppArgs)
+     betaLambdaEnv fbody auxFun.getAppArgs
 
-   isFunRecReduction? (f : Expr) (args : Array Expr) : TranslateEnvT (Option Expr) := do
+   isFunRecReduction? (f : Expr) (args : Array Expr) : TranslateEnvT (Option BetaLambdaResult) := do
      let Expr.const n _ := f | return none
      if !(← isRecursiveFun n) then return none
      if !(← allExplicitParamsAreCtor f args) then return none
      let some fbody ← getFunBody f
        | throwEnvError "reduceApp?: recursive function body expected for {reprStr f}"
-     return (betaLambda fbody args)
+     betaLambdaEnv fbody args
 
 /-- Perform constant propagation and apply simplification and normalization rules
     on application expressions.
@@ -76,7 +76,7 @@ def optimizeAppAux (f : Expr) (args: Array Expr) : TranslateEnvT Expr := do
   return appExpr
 
 /-- Perform the following:
-     - apply normalization and simplification rrules on the given application expression
+     - apply normalization and simplification rules on the given application expression
      - When restart flag is set:
         - add optimized application on continuation stack
      - Otherwise:

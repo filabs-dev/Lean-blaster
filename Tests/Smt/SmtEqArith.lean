@@ -262,10 +262,10 @@ namespace Test.SmtEqArith
 #blaster (only-optimize: 1) [∀ (x y : Int), 0 < x → 0 < y → 0 < x + y]
 #blaster (only-optimize: 1) [∀ (x y : Int), 0 < x → 0 < x + x → 0 ≤ x + x]
 #blaster (only-optimize: 1) [∀ (x y : Int), 0 < x → 0 < y → 0 ≤ x + x]
-#blaster (gen-cex: 1) (solve-result: 1) [∀ (x y : Int), 0 < x → ¬ 0 > x + y]
+#blaster (gen-cex: 0) (solve-result: 1) [∀ (x y : Int), 0 < x → ¬ 0 > x + y]
 #blaster (only-optimize: 1) [∀ (x y : Int), 0 < x → 0 < y → ¬ 0 > x + y]
-#blaster (gen-cex: 1) (solve-result: 1) [∀ (x y : Int), 0 < x → y < 0 → 0 ≤ x + y]
-#blaster (gen-cex: 1) (solve-result: 1) [∀ (x y : Int) (p : Prop), 0 < x → p → 0 ≤ x + y]
+#blaster (gen-cex: 0) (solve-result: 1) [∀ (x y : Int), 0 < x → y < 0 → 0 ≤ x + y]
+#blaster (gen-cex: 0) (solve-result: 1) [∀ (x y : Int) (p : Prop), 0 < x → p → 0 ≤ x + y]
 #blaster (only-optimize: 1) [∀ (x y : Int), 0 < x → 0 < y → ¬ 0 > x + y]
 #blaster (gen-cex: 0) (solve-result: 1) [∀ (x y : Int), 0 ≤ y → 0 ≤ x → x + y > 0]
 

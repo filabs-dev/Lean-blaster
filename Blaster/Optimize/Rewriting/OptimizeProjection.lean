@@ -25,9 +25,9 @@ def optimizeProjection? (n : Name) (idx : Nat) (s : Expr) : TranslateEnvT (Optio
     match (← projectCore? s idx) with
     | some re => return re
     | none =>
-      if let some re ← diteProj? n idx s then return re
-      if let some re ← matchProj? n idx s then return re
-      return none
+        if let some re ← diteProj? n idx s then return re
+        if let some re ← matchProj? n idx s then return re
+        return none
 
   where
     updateDIteExprWithProj (typeName : Name) (idx : Nat) (ite_cond : Expr) (ite_e : Expr) : TranslateEnvT Expr := do

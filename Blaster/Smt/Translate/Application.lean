@@ -357,7 +357,7 @@ partial def inferFunType (t : Expr) (args : Array Expr) : Expr :=
     else
       match e with
       | Expr.forallE n t b bi =>
-          if !bi.isExplicit then
+          if !bi.isExplicit || isTypeUniverse t then
             visit (idx + 1) (b.instantiate1 args[idx]!)
           else Expr.forallE n t (visit (idx + 1) b) bi
       | _ => e

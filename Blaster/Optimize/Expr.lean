@@ -96,6 +96,7 @@ def isTypeUniverse : Expr → Bool
 | Expr.sort u => u != .zero
 | _ => false
 
+
 /-- If the `e` is a sequence of lambda `fun x₁ => fun x₂ => ... fun xₙ => b`,
     return `b`. Otherwise return `e`.
 -/
@@ -538,6 +539,28 @@ partial def betaForAll (e : Expr) (args : Array Expr) : Expr :=
     else finish e i
   if args.isEmpty then e
   else visit e 0
+
+
+/-- Given a lambda-expression `(a₁ : α₁) → ... → (aₙ : αₙ) → _` to be "beta-reduced" with `args`, return:
+       #[ tᵢ | i ∈ [1..n],
+              isFVar args[i] → τᵢ = Type args[i] ∧
+              ¬ isFVar args[i] → τᵢ = args[i] ∧
+              isExplicit aᵢ → tᵢ = instantiateRevRange αᵢ 0 (i - 1) #[t₁,.., tᵢ₋₁] ∧
+              ¬ isExplicit aᵢ → tᵢ = instantiateRevRange τᵢ 0 (i - 1) #[t₁,.., tᵢ₋₁] ]
+-/
+@[always_inline, inline]
+partial def getLambdaBinderInstantiatedTypes (e : Expr) (args : Array Expr) : MetaM (Array Expr) :=
+  let rec loop (e : Expr) (types : Array Expr) (i : Nat) : MetaM (Array Expr) := do
+    if i < args.size then
+      match e with
+      | .lam _ t b bi =>
+           let typ ← if args[i]!.isFVar then inferType args[i]! else pure args[i]!
+           let t := if !bi.isExplicit then typ else t
+           let t := t.instantiateRevRange 0 types.size types
+           loop b (types.push t) (i + 1)
+      | _ => return types
+    else return types
+  loop e #[] 0
 
 /-- `(fun x => e) a` ==> `e[x/a]`. -/
 def headBeta' (e : Expr) : Expr :=

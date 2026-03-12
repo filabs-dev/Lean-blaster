@@ -120,14 +120,21 @@ partial def allExplicitParamsAreCtor (f : Expr) (args: Array Expr) (funPropagati
 def reduceMatch? (f : Expr) (args : Array Expr) (mInfo : MatchInfo) : TranslateEnvT (Option Expr) := do
  if !(← allMatchDiscrsAreCtor args mInfo.getFirstDiscrPos mInfo.getFirstAltPos) then return none
  let m := mkAppN f args
- match (← get).optEnv.whnfCache.get? m with
- | some b => return b
- | none =>
-     let res ← tryReduction? args
-     modify (fun env => { env with optEnv.whnfCache := env.optEnv.whnfCache.insert m res})
-     return res
+ let useCache := !m.hasMVar
+ if useCache then
+   match (← get).optEnv.whnfCache.get? m with
+   | some b => return b
+   | none => tryReduceAndCache m args useCache
+ else tryReduceAndCache m args useCache
 
    where
+
+    @[always_inline, inline]
+    tryReduceAndCache (m : Expr) (args : Array Expr) (useCache : Bool) : TranslateEnvT (Option Expr) := do
+       let res ← tryReduction? args
+       unless !useCache do
+         modify (fun env => { env with optEnv.whnfCache := env.optEnv.whnfCache.insert m res})
+       return res
 
     allMatchDiscrsAreCtor (args : Array Expr) (idx : Nat) (stop : Nat) : TranslateEnvT Bool := do
      if idx ≥ stop then return true
@@ -267,12 +274,29 @@ def constMatchPropagation?
 
 /-- Given a match expression try reduceMatch? first and afterwards try constMatchpropagation?. -/
 @[always_inline, inline]
-def matchReduction? (f : Expr) (args : Array Expr) (mInfo : MatchInfo) : TranslateEnvT (Option Expr) :=
+def matchReduction? (f : Expr) (args : Array Expr) (mInfo : MatchInfo) (resolveDiscrMVars := false) : TranslateEnvT (Option Expr) :=
   withLocalContext $ do
-    -- try match reduction first
-    if let some r ← reduceMatch? f args mInfo then return r
-    -- try to apply match constant propagation rules
-    constMatchPropagation? f args mInfo
+    if resolveDiscrMVars
+    then performReduction f (← resolveMVarsDiscrs args mInfo.getFirstDiscrPos mInfo.getFirstAltPos) mInfo
+    else performReduction f args mInfo
+
+  where
+    @[always_inline, inline]
+    performReduction (f : Expr) (args : Array Expr) (mInfo : MatchInfo) : TranslateEnvT (Option Expr) := do
+      -- try match reduction first
+      if let some r ← reduceMatch? f args mInfo then return r
+      -- try to apply match constant propagation rules
+      constMatchPropagation? f args mInfo
+
+    resolveMVarsDiscrs (args : Array Expr) (idx : Nat) (stop : Nat) : TranslateEnvT (Array Expr) := do
+      if idx ≥ stop then return args
+      else
+        let e := args[idx]!
+        if e.isMVar then
+          let some v ← getExprMVarAssignment? e.mvarId!
+            | throwEnvError "resolveMVarsDiscrs: assignment expected for meta variable {e} !!!"
+          resolveMVarsDiscrs (args.set! idx v) (idx + 1) stop
+        else resolveMVarsDiscrs args (idx + 1) stop
 
 @[always_inline, inline]
 private def addPatternInContext
@@ -374,6 +398,8 @@ def optimizeMatchAlt
            else return h
        addNotEqPatternToContext args mInfo alts h' (idx + 1) stopIdx
 
+abbrev MatchElimResult := Sum Expr BetaLambdaResult
+
 /--  Apply the following reduction rules, such that:
      Given match₁ e₁, ..., eₙ with
            | p₍₁₎₍₁₎, ..., p₍₁₎₍ₙ₎ => t₁
@@ -398,7 +424,7 @@ def optimizeMatchAlt
          - return none
 -/
 def elimMatch?
-  (mInfo : MatchInfo) (args : Array Expr) : TranslateEnvT (Option Expr) := do
+  (mInfo : MatchInfo) (args : Array Expr) : TranslateEnvT (Option MatchElimResult) := do
   if let some re ← commonRhs? mInfo args then return re
   if let some re ← matchInHyps? mInfo args then return re
   lastPatternReduction? mInfo args
@@ -406,14 +432,14 @@ def elimMatch?
 where
 
   @[always_inline, inline]
-  commonRhs? (mInfo : MatchInfo) (args : Array Expr) : TranslateEnvT (Option Expr) := do
+  commonRhs? (mInfo : MatchInfo) (args : Array Expr) : TranslateEnvT (Option MatchElimResult) := do
     let firstRhs := getLambdaBody args[mInfo.getFirstAltPos]!
     -- Rhs can't be a function with loose BVars.
     if firstRhs.hasLooseBVars then return none
     for i in [mInfo.getFirstAltPos + 1 : mInfo.arity] do
       -- NOTE: No need to check for looseBVars as we are expecting equality
       if !(exprEq (getLambdaBody args[i]!) firstRhs) then return none
-    return firstRhs
+    return some $ Sum.inl firstRhs
 
   @[always_inline, inline]
   allPatternsInHyp
@@ -437,7 +463,7 @@ where
       return (true, patternArgs)
 
   @[always_inline, inline]
-  matchInHyps? (mInfo : MatchInfo) (args : Array Expr) : TranslateEnvT (Option Expr) := do
+  matchInHyps? (mInfo : MatchInfo) (args : Array Expr) : TranslateEnvT (Option MatchElimResult) := do
     let h := (← get).optEnv.matchInContext
     let alts := getMatchAlts args mInfo
     for i in [mInfo.getFirstAltPos : mInfo.arity] do
@@ -446,8 +472,8 @@ where
       if inContext then
         setRestart
         if altArgs.isEmpty
-        then return getLambdaBody args[i]! -- case when there is no free variables in pattern.
-        else return betaLambda args[i]! altArgs
+        then return some $ Sum.inl (getLambdaBody args[i]!) -- case when there is no free variables in pattern.
+        else return some $ Sum.inr (← betaLambdaEnv args[i]! altArgs)
     return none
 
   @[always_inline, inline]
@@ -475,7 +501,7 @@ where
       return false
 
   @[always_inline, inline]
-  lastPatternReduction? (mInfo : MatchInfo) (args : Array Expr) : TranslateEnvT (Option Expr) := do
+  lastPatternReduction? (mInfo : MatchInfo) (args : Array Expr) : TranslateEnvT (Option MatchElimResult) := do
      let h := (← get).optEnv.matchInContext
      let alts := getMatchAlts args mInfo
      -- all last patterns are FVars
@@ -485,7 +511,7 @@ where
            return none
        let discrs := args.extract mInfo.getFirstDiscrPos mInfo.getFirstAltPos
        setRestart
-       return betaLambda args[mInfo.arity - 1]! discrs
+       return some $ Sum.inr (← betaLambdaEnv args[mInfo.arity - 1]! discrs)
      else return none
 
 
@@ -543,7 +569,12 @@ def optimizeMatch
   (f : Expr) (args : Array Expr) (mInfo : MatchInfo) (xs : List OptimizeStack) :
   TranslateEnvT OptimizeContinuity := withLocalContext $ do
  -- check for match elimination rules first
- if let some r ← elimMatch? mInfo args then return (← stackContinuity xs r)
+ if let some r ← elimMatch? mInfo args then
+   match r with
+   | Sum.inl e => return (← stackContinuity xs e)
+   | Sum.inr betaRes =>
+        let resetCacheFlag ← getResetCacheFlag
+        return Sum.inl (.InitOptimizeExpr betaRes.betaReduced resetCacheFlag betaRes.prevMVarIdDecls :: xs)
  -- check for match equivalence afterwards
  let (f', args') ← structEqMatch f args mInfo
  let some mInfo' ← isMatcher? f' |

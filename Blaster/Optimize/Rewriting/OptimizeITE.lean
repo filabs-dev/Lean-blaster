@@ -26,13 +26,8 @@ def diteToPropExpr? (iteType: Expr) (cond : Expr) (thn : Expr) (els : Expr) : Tr
      match ite with
      | Expr.lam n t b bi => return mkForall n bi t b
      | _ =>
-         if !(← isQuantifiedFun ite) then
-            throwEnvError "diteToPropExpr? : lambda/quantified function expected but got {reprStr ite}"
-         else
-           -- Need to create a lambda term embedding the following application
-           -- `fun x : cond => ite x`
-           withLocalDecl' (← Term.mkFreshBinderName) BinderInfo.default c fun x => do
-             mkForallFVars #[x] (ite.beta #[x])
+         withLocalDecl' (← Term.mkFreshBinderName) BinderInfo.default c fun x => do
+            mkForallFVars #[x] (mkApp ite x)
 
 
 /-- Return `some (true = c')` only when `c := false = c'`.
@@ -194,8 +189,8 @@ def optimizeDITEChoice (f : Expr) (args : Array Expr) : TranslateEnvT (Option Ex
  let c := args[1]!
  let t := args[2]!
  let e := args[3]!
- if let Expr.const ``True _ := c then return applyExtraArgs (betaLambda t #[← mkTrueIntro])
- if let Expr.const ``False _ := c then return applyExtraArgs (betaLambda e #[← mkNotFalse])
+ if let Expr.const ``True _ := c then return applyExtraArgs (mkApp t (← mkTrueIntro))
+ if let Expr.const ``False _ := c then return applyExtraArgs (mkApp e (← mkNotFalse))
  if let some r ← diteReduce? c t then return applyExtraArgs r
  if let some r ← diteReduce? (← optimizeNot (← mkPropNotOp) #[c] (cacheResult := false)) e then
    return applyExtraArgs r
@@ -212,30 +207,16 @@ def optimizeDITEChoice (f : Expr) (args : Array Expr) : TranslateEnvT (Option Ex
 
    /-- Given `cond` and `t` the condition and then/else expression for a Blaster.dite' expression,
        perform the following:
-        - When `t := fun h : c => e ∧ c := _ ∈ hypothesisContext.hypothesisMap ∧ ¬ e.hasLooseBVars`
-            - return `some e`
-        - When `t := fun h : c => e ∧ c := h' ∈ hypothesisContext.hypothesisMap ∧ e.hasLooseBVars`
-            - return `some e[h/h']`
-        - When `t := c → α ∧ c := h ∈ hypothesisContext.hypothesisMap`
-            - return `some t h`
+        - When `c := h' ∈ hypothesisContext.hypothesisMap ∧ e.hasLooseBVars`
+            - return `some $ mkApp t h'`
         - Otherwise
             - return `none`
    -/
    diteReduce? (cond : Expr) (t : Expr) : TranslateEnvT (Option Expr) := do
      let hyps := (← get).optEnv.hypothesisContext.hypothesisMap
-     match t with
-     | Expr.lam _h _c b _bi =>
-         if let some p ← inHypMap cond hyps then
-            if !b.hasLooseBVars
-            then return b
-            else return (t.beta #[p])
-         else return none
-     | _ =>
-        if !(← isQuantifiedFun t) then
-          throwEnvError "diteReduce?: lambda/quantified function expression expected but got {reprStr t}"
-        if let some p ← inHypMap cond hyps
-        then return (t.beta #[p])
-        else return none
+     if let some p ← inHypMap cond hyps
+     then return mkApp t p
+     else return none
 
 /-- Apply simplification/normalization rules on `Blaster.dite'` in the given order.
     Note that dependent ite is written with notation `if h : c then t else e`, which
@@ -277,7 +258,7 @@ def optimizeDITE (f : Expr) (args : Array Expr) : TranslateEnvT Expr := do
  let e := args[3]!
  let thenExpr ← extractDependentITEExpr t
  let elseExpr ← extractDependentITEExpr e
- if exprEq thenExpr elseExpr then return betaLambda t #[← mkOfDecideEqProof c true]
+ if exprEq thenExpr elseExpr then return thenExpr -- c cannot be referenced in both thenExpr and elseExpr
  if let some r ← diteFactorize? c t e then return r
  return mkApp4 f iteType c t e
 

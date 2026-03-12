@@ -88,7 +88,7 @@ private def forallTelescopeAuxAux
        if fvarsSizeLtMaxFVars (← get).fvars maxFVars? then
          let fvarId ← mkFreshFVarId
          let fvar  := mkFVar fvarId
-         let t := t.instantiateRevRange 0 fvars.size fvars
+         let t := (← instantiateMVars t).instantiateRevRange 0 fvars.size fvars
          mkDecl fvar n t bi
          process b
        else return type.instantiateRevRange 0 fvars.size fvars
@@ -101,7 +101,7 @@ private def forallTelescopeAuxAux
     k env.fvars body
 
 @[always_inline, inline]
-private partial def forallTelescopeAux
+private def forallTelescopeAux
   (type : Expr) (maxFVars? : Option Nat) (k : Array Expr → Expr → TranslateEnvT α) : TranslateEnvT α := do
   match maxFVars? with
   | some 0 => k #[] type
@@ -142,7 +142,7 @@ where
        if fvarsSizeLtMaxFVars fvars maxFVars? then
          let fvarId ← mkFreshFVarId
          let fvar := mkFVar fvarId
-         let t := t.instantiateRevRange 0 fvars.size fvars
+         let t := (← instantiateMVars t).instantiateRevRange 0 fvars.size fvars
          mkDecl fvar n t bi
          process b
        else return e.instantiateRevRange 0 fvars.size fvars
@@ -241,14 +241,16 @@ def applyOnLambdaBoundedBody (e : Expr) (maxBinders : Nat) (f : Expr → Transla
           return `#[α₁ ... αₙ]`
      Note: Dependent types are instantiated (whenever necessary).
 -/
-private partial def getLambdaBinderTypesImp (e : Expr) (maxTypes? : Option Nat) : Array Expr :=
-  loop e (Array.emptyWithCapacity e.getNumHeadLambdas)
+private def getLambdaBinderTypesImp (e : Expr) (maxTypes? : Option Nat) : Array Expr :=
+  loop e #[]
   where
     loop (e : Expr) (types : Array Expr) : Array Expr :=
       match e with
       | .lam _ t b _ =>
            if fvarsSizeLtMaxFVars types maxTypes?
-           then loop (instantiate1' b t) (types.push t)
+           then
+             let t := t.instantiateRevRange 0 types.size types
+             loop b (types.push t)
            else types
       | _ => types
 
