@@ -76,6 +76,7 @@ private def mkDecl (fvar : Expr) (userName : Name) (type : Expr) (bi : BinderInf
                    localInsts := localInsts'
                    fvars := env.fvars.push fvar
             })
+
 @[always_inline, inline]
 private def forallTelescopeAuxAux
     (maxFVars? : Option Nat)
@@ -151,7 +152,7 @@ where
       return e.instantiateRevRange 0 fvars.size fvars
 
 /--
-  Given `e` of the form `fun ..xs => A`, execute `k xs A`.
+  Given `e` of the form `fun xs => A`, execute `k xs A`.
   This combinator will declare local declarations, create free variables for them,
   execute `k` with updated local context, and make sure the cache is restored after executing `k`.
 -/
@@ -169,6 +170,46 @@ def lambdaTelescope (e : Expr) (k : Array Expr → Expr → n α) : n α :=
 @[always_inline, inline]
 def lambdaBoundedTelescope (e : Expr) (maxFVars : Nat) (k : Array Expr → Expr → n α) : n α :=
   map2TranslateEnvT (fun k => lambdaTelescopeImp e (some maxFVars) k) k
+
+
+/--
+  Given `type` of the form `forall xs => A`, create a new metavariable
+  for each `x` ∈ xs and instantiate `A` such that:
+    - When `type := inst ∈ forallMetaCache`
+        - ∀ i ∈ [0..inst.mvarArgs.size - 1],
+        - return `inst`
+    - Otherwise:
+        - let mvarArgs correspond to the metavariables created for each `x` ∈ xs
+        - let instExpr corresponds to the instantiation of `A` with mvarArgs
+        - Add `type := {instExpr, mvarArgs}` to forallMetaCache
+        - return `{instExpr, mvarArgs}`
+  NOTE: Once called, the metavariables must be substitued with their assignment before a
+  new call to `forallMetaTelescopeEnv` is done.
+  NOTE: There is no need to unassign metavariables or reset their depth upon a catch hit
+  as this function is expected to be used only in tryReduction (see OptimizeMatch.lean)
+-/
+@[always_inline, inline]
+def forallMetaTelescopeEnv (type : Expr) : TranslateEnvT ForallMeta := do
+  match (← get).optEnv.memCache.forallMetaCache.get? type with
+  | some b => return b
+  | none =>
+       let instMeta ← process type #[]
+       -- update cache
+       modify (fun env => { env with
+                                optEnv.memCache.forallMetaCache :=
+                                env.optEnv.memCache.forallMetaCache.insert type instMeta })
+       return instMeta
+
+  where
+   process (type : Expr) (mvars : Array Expr) : TranslateEnvT ForallMeta := do
+     match type with
+     | .forallE _ t b _ =>
+          let t := t.instantiateRevRange 0 mvars.size mvars
+          let mvar ← mkFreshExprMVar t
+          let mvars := mvars.push mvar
+          process b mvars
+     | _ =>
+       return {instExpr := type.instantiateRevRange 0 mvars.size mvars, mvarArgs := mvars}
 
 /-- Helper function for withLocalDecl' -/
 @[always_inline, inline]

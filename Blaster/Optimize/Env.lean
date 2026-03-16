@@ -96,12 +96,21 @@ structure BetaLambda where
   /-- MVarId expressions used as applied arguments -/
   mvarArgs : Array Expr
 
+structure ForallMeta where
+  /-- Given `e` of the form `forall xs, A`, `instExpr` corresponds to and
+      instantiation of A with metavariables created for each `x` ∈ xs.
+  -/
+  instExpr : Expr
+  /-- MVarId expressions used to instantiate the forall body -/
+  mvarArgs : Array Expr
+
 abbrev HypothesisMap := Std.HashMap Lean.Expr Lean.Expr
 abbrev RewriteCacheMap := Std.HashMap Lean.Expr Lean.Expr
 abbrev MatchEntryMap := Std.HashMap Lean.Expr MatchEntry -- with key corresponding to a match pattern
 abbrev MatchContextMap := Std.HashMap Lean.Expr MatchEntryMap  -- with key corresponding to a match discriminator
 abbrev EqualityMap := Std.HashMap Lean.Expr Lean.Expr -- with key corresponding to expression to be replaced.
 abbrev BetaLambdaMap := Std.HashMap (Lean.Expr × Nat) BetaLambda -- with Nat corresponding to number of args applied to lambda expression.
+abbrev ForallMetaMap := Std.HashMap Lean.Expr ForallMeta
 
 /-- Type to keep hypothesis context -/
 structure HypothesisContext where
@@ -199,8 +208,14 @@ structure MemoizeEnv where
   /-- Cache memoizing isType result. -/
   isTypeCache : Std.HashMap Lean.Expr Bool
 
+  /-- Cache memoizing getMatchAlts result -/
+  matchAltsCache : Std.HashMap Expr (Array Expr)
+
   /-- Cache memoizing betaLambda. -/
   betaLambdaCache : BetaLambdaMap
+
+  /-- Cache memoizing forall meta telescope. -/
+  forallMetaCache : ForallMetaMap
 
 instance : Inhabited MemoizeEnv where
   default :=
@@ -221,7 +236,9 @@ instance : Inhabited MemoizeEnv where
     isMatchToIte := Std.HashMap.emptyWithCapacity,
     isNotFunCache := Std.HashMap.emptyWithCapacity,
     isTypeCache := Std.HashMap.emptyWithCapacity,
+    matchAltsCache := Std.HashMap.emptyWithCapacity,
     betaLambdaCache := Std.HashMap.emptyWithCapacity
+    forallMetaCache := Std.HashMap.emptyWithCapacity
   }
 
 structure LocalDeclContext where

@@ -113,13 +113,9 @@ namespace Tests.ConstFunProp
 --   List.length (if c then x :: xs else [w, x, y]) > 0 ===>
 -- ∀ (c : Prop) (xs : List Int),
 --   0 < Blaster.dite' c (fun _ => Nat.add 1 (List.length xs)) (fun _ => 3)
--- NOTE: Can be reduced to true with additional simplification rules on
--- relational operators and ite propagation rules.
 #testOptimize [ "IteOverFun_7" ] (norm-result: 1)
   ∀ (c : Prop) (xs : List Int) (w x y : Int), [Decidable c] →
-    List.length (if c then x :: xs else [w, x, y]) > 0 ===>
-  ∀ (c : Prop) (xs : List Int),
-    0 < Blaster.dite' c (fun _ => Nat.add 1 (List.length xs)) (fun _ => 3)
+    List.length (if c then x :: xs else [w, x, y]) > 0 ===> True
 
 -- ∀ (a b c : Bool), true = if c then a else b ===>
 -- ∀ (a b c : Bool), (false = c → true = b) ∧ (true = c → true = a)
@@ -389,13 +385,9 @@ namespace Tests.ConstFunProp
 --   List.length (if h : c then x :: xs else [w, x, f h y]) > 0 ===>
 -- ∀ (c : Prop) (xs : List Int),
 --   0 < Blaster.dite' c (fun _ => Nat.add 1 (List.length xs)) (fun _ => 3)
--- NOTE: Can be reduced to true with additional simplification rules on
--- relational operators and ite propagation rules.
 #testOptimize [ "DIteOverFun_7" ] (norm-result: 1)
   ∀ (c : Prop) (xs : List Int) (w x y : Int) (f : ¬ c → Int → Int), [Decidable c] →
-    List.length (if h : c then x :: xs else [w, x, f h y]) > 0 ===>
-  ∀ (c : Prop) (xs : List Int),
-    0 < Blaster.dite' c (fun _ => Nat.add 1 (List.length xs)) (fun _ => 3)
+    List.length (if h : c then x :: xs else [w, x, f h y]) > 0 ===> True
 
 -- ∀ (a b c : Bool) (f : c → Bool → Bool), true = if h : c then f h a else b ===>
 -- ∀ (a b c : Bool) (f : true = c → Bool → Bool),

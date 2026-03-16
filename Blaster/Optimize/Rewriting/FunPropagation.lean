@@ -49,7 +49,7 @@ def normChoiceApplication?
          -- Need to create a lambda term embedding the following application
          -- `fun h : ite_cond => ite_e h extra_args`.
          withLocalDecl' (← Term.mkFreshBinderName) BinderInfo.default ite_cond fun x => do
-           let auxApp := mkAppN (ite_e.beta #[x]) extra_args
+           let auxApp := mkAppN (mkApp ite_e x) extra_args
            mkLambdaFVars #[x] auxApp
 
     normDIteApp? (f : Expr) (args : Array Expr) : TranslateEnvT (Option Expr) := do
@@ -80,7 +80,7 @@ def normChoiceApplication?
       -- NOTE: We expect that the match sort is of form λ β₁ => ... => βₘ => ∀ α₁ → ... → αₙ to
       -- avoid type inference, which is costly.
       let retType := getAppliedMatchType args[idxType]! (args.size - argInfo.arity)
-      let alts := getMatchAlts args argInfo
+      let alts ← getMatchAlts args argInfo
       let mut margs := args.take argInfo.arity
       for i in [argInfo.getFirstAltPos : argInfo.arity] do
         let altIdx := i - argInfo.getFirstAltPos
@@ -168,7 +168,7 @@ def funPropagation? (cf : Expr) (cargs : Array Expr) (skipPropCheck := false) (r
            -- with x₁ ... xₙ = [ gᵢ | i ∈ [0 .. args.size-1] ∧
            --                        (idxField ≠ i → gᵢ = args[i]) ∧ (idxField = i → ite_e h)]
            withLocalDecl' (← Term.mkFreshBinderName) BinderInfo.default ite_cond fun x => do
-             mkLambdaFVars #[x] (mkAppN f (args.set! idxField (ite_e.beta #[x])))
+             mkLambdaFVars #[x] (mkAppN f (args.set! idxField (mkApp ite_e x)))
 
     /-- Implements dite over ctor rule -/
     diteCstProp? (f : Expr) (args : Array Expr) (idxArg : Nat) : TranslateEnvT (Option Expr) := do
@@ -204,7 +204,7 @@ def funPropagation? (cf : Expr) (cargs : Array Expr) (skipPropCheck := false) (r
       -- of calling inferTypeEnv as the latter is costly.
       -- NOTE: FunEnvInfo has already been added in the cache at this stage.
       let retType := inferAppType pInfo.type args
-      let alts := getMatchAlts pargs argInfo
+      let alts ← getMatchAlts pargs argInfo
       let mut pargs := pargs
       for i in [argInfo.getFirstAltPos : argInfo.arity] do
         let altIdx := i - argInfo.getFirstAltPos

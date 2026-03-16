@@ -37,6 +37,25 @@ def isConstructor (e : Expr) : TranslateEnvT Bool :=
   if e.isLit then return true
   else isEnumConst e <||> isFullyAppliedConst e
 
+@[always_inline, inline]
+def isNormNatConstr (e : Expr) : Bool :=
+  match e with
+  | Expr.app (Expr.app (Expr.const ``Nat.add _) (Expr.lit _)) _ => true
+  | _ => false
+
+@[always_inline, inline]
+def isNormIntConstr (e : Expr) : Bool :=
+  match e with
+  | Expr.app (Expr.const ``Int.neg _)
+    (Expr.app (Expr.const ``Int.ofNat _)
+    (Expr.app (Expr.app (Expr.const ``Nat.add _) (Expr.lit _)) _)) => true
+  | _ => false
+
+@[always_inline, inline]
+def isNormConstructor (e : Expr) : TranslateEnvT Bool := do
+  if ← isConstructor e then return true
+  else return isNormNatConstr e || isNormIntConstr e
+
 /-- Return `true` if e corresponds to a constructor applied to only constant values (e.g., no free or bounded variables). -/
 @[always_inline, inline]
 def isConstant (e : Expr) : TranslateEnvT Bool :=

@@ -29,6 +29,163 @@ def discrAbstractOne (x : List α) (y : Option α) : Bool :=
 #testOptimize [ "MatchReduce_4" ] ∀ (α : Type) (x y z : α), discrAbstractOne [x, y , z] (some z) = true ===> True
 
 
+def namedPatternNat (x : Nat) (y : Nat) : Nat :=
+ match x, y with
+ | Nat.zero, _ => x
+ | _, Nat.zero => y + 1
+ | Nat.succ Nat.zero, _ => y + x
+ | _, Nat.succ Nat.zero => x + y
+ | r@(Nat.succ q@(Nat.succ p@(Nat.succ (Nat.succ n)))), z => n + p + q + r + z
+ | r@(Nat.succ (Nat.succ n1)), Nat.succ q@(Nat.succ p@(Nat.succ (Nat.succ ((Nat.succ n2))))) => (r + n1) * n2 * p * q
+ | q@(Nat.succ (Nat.succ n)), _ => q * n * 6
+
+-- ∀ (n1 n2 : Nat),
+--  namedPatternNat (Nat.succ (Nat.succ n1)) (Nat.succ (Nat.succ (Nat.succ (Nat.succ ((Nat.succ n2)))))) =
+--  (((n1 + 2) + n1) * n2) * (n2 + 3) * (n2 + 4) ===> True
+#testOptimize [ "MatchReduce_5" ]
+  ∀ (n1 n2 : Nat),
+     namedPatternNat (Nat.succ (Nat.succ n1)) (Nat.succ (Nat.succ (Nat.succ (Nat.succ ((Nat.succ n2)))))) =
+     (((n1 + 2) + n1) * n2) * (n2 + 3) * (n2 + 4) ===> True
+
+-- ∀ (n1 n2 : Nat),
+--    namedPatternNat (n1 + 2) (n2 + 5) =
+--    (((n1 + 2) + n1) * n2) * (n2 + 3) * (n2 + 4) ===> True
+#testOptimize [ "MatchReduce_6" ]
+  ∀ (n1 n2 : Nat),
+     namedPatternNat (n1 + 2) (n2 + 5) =
+     (((n1 + 2) + n1) * n2) * (n2 + 3) * (n2 + 4) ===> True
+
+def namedPatternInt (x : Int) (y : Int) : Nat :=
+ match x, y with
+ | Int.ofNat p@Nat.zero, _ => p
+ | _, Int.ofNat p@Nat.zero => p + 1
+ | Int.ofNat p@(Nat.succ Nat.zero), _ => Int.toNat y + (p + Int.toNat x)
+ | _, Int.ofNat (Nat.succ Nat.zero) => Int.toNat x + 3
+ | Int.ofNat (Nat.succ (Nat.succ (Nat.succ (Nat.succ n)))), z => n + Int.toNat z
+ | r@(Int.ofNat (Nat.succ (Nat.succ n1))), Int.ofNat (Nat.succ (Nat.succ q@(Nat.succ p@(Nat.succ ((Nat.succ n2)))))) =>
+     ((Int.toNat r) + n1) * n2 * p * q
+ | Int.negSucc Nat.zero, _ => 4
+ | _, Int.negSucc Nat.zero => 5
+ | Int.negSucc p@(Nat.succ q@(Nat.succ Nat.zero)), _ => 6 * p * q * Int.toNat (Int.neg x)
+ | _, q@(Int.negSucc p@(Nat.succ Nat.zero)) => 7 * p * Int.toNat (Int.neg q)
+ | Int.negSucc q@(Nat.succ (Nat.succ p@(Nat.succ (Nat.succ n1)))), Int.ofNat (Nat.succ n2) => n1 + p + q + n2
+ | _, Int.negSucc (Nat.succ q@(Nat.succ p@(Nat.succ r@(Nat.succ ((Nat.succ n)))))) => n + p + q + r + 2
+ | p@(Int.ofNat (Nat.succ (Nat.succ n))), _ => Int.toNat p * n * 6
+ | _, Int.negSucc (Nat.succ (Nat.succ n)) => n * 7
+ | Int.negSucc (Nat.succ n), _ => n * 8
+
+-- ∀ (n1 n2 : Nat),
+--    namedPatternInt
+--     (Int.ofNat (Nat.succ (Nat.succ n1)))
+--     (Int.ofNat (Nat.succ (Nat.succ (Nat.succ (Nat.succ ((Nat.succ n2))))))) =
+--     ((n1 + 2) + n1) * n2 * (n2 + 2)  * (n2 + 3) ===> True
+#testOptimize [ "MatchReduce_7" ]
+  ∀ (n1 n2 : Nat),
+     namedPatternInt
+      (Int.ofNat (Nat.succ (Nat.succ n1)))
+      (Int.ofNat (Nat.succ (Nat.succ (Nat.succ (Nat.succ ((Nat.succ n2))))))) =
+      ((n1 + 2) + n1) * n2 * (n2 + 2)  * (n2 + 3) ===> True
+
+-- ∀ (n1 n2 : Nat),
+--    namedPatternInt (Int.ofNat (n1 + 2)) (Int.ofNat (n2 + 5)) =
+--     ((n1 + 2) + n1) * n2 * (n2 + 2)  * (n2 + 3) ===> True
+#testOptimize [ "MatchReduce_8" ]
+  ∀ (n1 n2 : Nat),
+     namedPatternInt (Int.ofNat (n1 + 2)) (Int.ofNat (n2 + 5)) =
+      ((n1 + 2) + n1) * n2 * (n2 + 2)  * (n2 + 3) ===> True
+
+-- ∀ (n1 n2 : Nat),
+--    namedPatternInt
+--      (Int.negSucc (Nat.succ (Nat.succ (Nat.succ (Nat.succ n1)))))
+--      (Int.ofNat (Nat.succ n2)) =
+--    ((n1 + (n1 + 2)) + (n1 + 4)) + n2 ===> True
+#testOptimize [ "MatchReduce_9" ]
+  ∀ (n1 n2 : Nat),
+     namedPatternInt
+       (Int.negSucc (Nat.succ (Nat.succ (Nat.succ (Nat.succ n1)))))
+       (Int.ofNat (Nat.succ n2)) =
+     ((n1 + (n1 + 2)) + (n1 + 4)) + n2 ===> True
+
+-- ∀ (n1 n2 : Nat),
+--    namedPatternInt (- Int.ofNat (n1 + 5)) (Int.ofNat (n2 + 1)) =
+--    ((n1 + (n1 + 2)) + (n1 + 4)) + n2 ===> True
+#testOptimize [ "MatchReduce_10" ]
+  ∀ (n1 n2 : Nat),
+     namedPatternInt (- Int.ofNat (n1 + 5)) (Int.ofNat (n2 + 1)) =
+     ((n1 + (n1 + 2)) + (n1 + 4)) + n2 ===> True
+
+def namedPatternList (x : List Int) (y : List Nat) : Nat :=
+ match x, y with
+ | [], [] => 0
+ | [_], [_] => 1
+ | _ :: q@(_ :: r@([_, _])), _ :: p@([_, n]) => (2 + List.length p + List.length q - List.length r) * n
+ | [_], p@(_ :: q@([_, _])) => 1 + List.length p + List.length q
+ | s, t => List.length s + List.length t + 8
+
+-- ∀ (x1 x2 x3 : Int) (y1 y2 y3 : Nat), namedPatternList [x1, x2, x3] [y1, y2, y3] = 6 ===> True
+#testOptimize [ "MatchReduce_11" ]
+  ∀ (x1 x2 x3 x4 : Int) (y1 y2 y3 : Nat), namedPatternList [x1, x2, x3, x4] [y1, y2, y3] = y3 * 5 ===> True
+
+inductive Color where
+  | red : Color → Color
+  | transparent : Color
+  | blue : Color → Color
+  | black : Color
+
+def beqColor : Color → Color → Bool
+| .red x, .red y
+| .blue x, .blue y => beqColor x y
+| .transparent, .transparent
+| .black, .black => true
+| _, _ => false
+
+def beqColorDegree : Color → Color → (Nat → Bool)
+| .red x, .red y
+| .blue x, .blue y => λ n => if n == 0 then true else beqColor x y
+| .transparent, .transparent
+| .black, .black => λ _n => true
+| _, _ => λ _n => false
+
+
+-- ∀ (x y : Color) (n : Nat),
+--   beqColorDegree (Color.blue x) (Color.blue y) n =
+--     if n == 0 then true else beqColor x y ===> True
+-- NOTE: Test case considering match expression returning function and applied to extra arguments.
+#testOptimize [ "MatchReduce_12" ]
+  ∀ (x y : Color) (n : Nat),
+    beqColorDegree (Color.blue x) (Color.blue y) n =
+      if n == 0 then true else beqColor x y ===> True
+
+def isSomeRed (x : Option Color) : Option Color :=
+  match x with
+  | some (Color.red y) => some y
+  | _  => none
+
+variable (x : Color)
+-- isSomeRed (some (.red x)) ===> some x
+#testOptimize [ "MatchReduce_13" ] isSomeRed (some (.red x)) ===> some x
+
+
+def isBlue (x : Color) : Prop :=
+  match x with
+  | Color.blue _ => True
+  | _  => False
+
+-- isBlue (.red x) ===> False
+#testOptimize [ "MatchReduce_14" ] isBlue (.red x) ===> False
+
+
+def isRed (x : Color) : Prop :=
+  match x with
+  | .transparent
+  | .blue _
+  | .black => False
+  | _  => True
+
+-- isRed (.red x) ===> True
+#testOptimize [ "MatchReduce_15" ] isRed (.red x) ===> True
+
+
 /-! Test cases to validate when choice reduction must NOT be applied on match expression. -/
 
 -- ∀ (α : Type) (x : List α), discrAbstractOne x none ===>
@@ -81,5 +238,136 @@ def discrAbstractTwo (x : List α) (y : Option α) : Bool :=
       (fun (_ : α) => True)
       (fun (_ : List α) => False)
       (fun (_ : List α) (_ : Option α) => True) )
+
+variable (n : Nat)
+-- namedPatternNat n (Nat.succ Nat.zero) ===>
+-- Blaster.dite' (0 = n)
+--   (fun _ => 0)
+--   (fun _ =>
+--     Blaster.dite' (1 = n) (fun _ => 2) (fun _ => Nat.add 1 n))
+-- NOTE: normalization via match to ite rule
+#testOptimize [ "MatchReduceUnchanged_5" ] (norm-result: 1)
+  namedPatternNat n (Nat.succ Nat.zero) ===>
+    Blaster.dite' (0 = n)
+      (fun _ => 0)
+      (fun _ =>
+        Blaster.dite' (1 = n) (fun _ => 2) (fun _ => Nat.add 1 n))
+
+
+variable (w : Int)
+-- namedPatternInt w (Int.ofNat (Nat.succ (Nat.succ (Nat.succ (Nat.succ ((Nat.succ Nat.zero))))))) ===>
+-- Blaster.dite' (Int.ofNat 0 = w)
+-- (fun _ => 0)
+-- (fun _ =>
+--     Blaster.dite' (Int.ofNat 1 = w)
+--     (fun _ => 7)
+--     (fun _ =>
+--       Blaster.dite' (w < Int.ofNat 4)
+--         (fun _ =>
+--           Blaster.dite' (w < Int.ofNat 2)
+--             (fun _ =>
+--               Blaster.dite' (Int.negSucc 0 = w)
+--               (fun _ => 4)
+--               (fun _ =>
+--                 Blaster.dite' (Int.negSucc 2 = w)
+--                 (fun _ => 36)
+--                 (fun _ =>
+--                   Blaster.dite' (Int.negSucc 4 < w)
+--                   (fun _ => Nat.mul 8 (w.neg.toNat.sub 2))
+--                   (fun _ => Nat.add 4 (((w.neg.toNat.sub 3).add (w.neg.toNat.sub 5)).add (w.neg.toNat.sub 1)))
+--                 )
+--               )
+--             )
+--             (fun _ => 0)
+--          )
+--         (fun _ => Nat.add 5 (w.toNat.sub 4))
+--      )
+-- )
+-- NOTE: normalization via match to ite rule
+#testOptimize [ "MatchReduceUnchanged_6" ] (norm-result: 1)
+  namedPatternInt w (Int.ofNat (Nat.succ (Nat.succ (Nat.succ (Nat.succ ((Nat.succ Nat.zero))))))) ===>
+  Blaster.dite' (Int.ofNat 0 = w)
+  (fun _ => 0)
+  (fun _ =>
+      Blaster.dite' (Int.ofNat 1 = w)
+      (fun _ => 7)
+      (fun _ =>
+        Blaster.dite' (w < Int.ofNat 4)
+          (fun _ =>
+            Blaster.dite' (w < Int.ofNat 2)
+              (fun _ =>
+                Blaster.dite' (Int.negSucc 0 = w)
+                (fun _ => 4)
+                (fun _ =>
+                  Blaster.dite' (Int.negSucc 2 = w)
+                  (fun _ => 36)
+                  (fun _ =>
+                    Blaster.dite' (Int.negSucc 4 < w)
+                    (fun _ => Nat.mul 8 (w.neg.toNat.sub 2))
+                    (fun _ => Nat.add 4 (((w.neg.toNat.sub 3).add (w.neg.toNat.sub 5)).add (w.neg.toNat.sub 1)))
+                  )
+                )
+              )
+              (fun _ => 0)
+           )
+          (fun _ => Nat.add 5 (w.toNat.sub 4))
+       )
+  )
+
+variable (sx : Option Color)
+-- isSomeRed sx ===>
+--   match sx with
+--   | some (.red y) => some y
+--   | _ => none
+#testOptimize [ "MatchReduceUnchanged_7" ]
+  isSomeRed sx ===>
+    match sx with
+    | some (.red y) => some y
+    | _ => none
+
+-- isSomeRed (some x) ===>
+--   match (some x) with
+--   | some (.red y) => some y
+--   | _ => none
+#testOptimize [ "MatchReduceUnchanged_8" ]
+  isSomeRed (some x) ===>
+    match (some x) with
+    | some (.red y) => some y
+    | _ => none
+
+def isSomeRedBlue (x : Option Color) (y : Color) : Prop :=
+  match x, y with
+  | some (.red _), .blue _ => True
+  | _, _ => False
+
+-- isSomeRedBlue (some x) (.blue x) ===>
+--   match some x, (Color.blue x) with
+--   | some (.red _), .blue _ => True
+--   | _, _ => False
+#testOptimize [ "MatchReduceUnchanged_9" ]
+  isSomeRedBlue (some x) (.blue x) ===>
+    match some x, (Color.blue x) with
+    | some (.red _), .blue _ => True
+    | _, _ => False
+
+
+def isSomeColorAndBlue (x : Option Color) (y : Color) : Prop :=
+  match x, y with
+  | some (.red _), .blue _ => True
+  | some (_), .blue _ => True
+  | _, _ => False
+
+-- isSomeColorAndBlue (some x) (.blue x) ===>
+--   match some x, (Color.blue x) with
+--   | some (.red _), .blue _ => True
+--   | some (_), .blue _ => True
+--   | _, _ => False
+#testOptimize [ "MatchReduceUnchanged_10" ]
+  isSomeColorAndBlue (some x) (.blue x) ===>
+    match some x, (Color.blue x) with
+    | some (.red _), .blue _ => True
+    | some (_), .blue _ => True
+    | _, _ => False
+
 
 end Tests.MatchReduce

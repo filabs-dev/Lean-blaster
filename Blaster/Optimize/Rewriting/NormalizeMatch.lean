@@ -7,10 +7,20 @@ import Blaster.Optimize.Rewriting.OptimizeInt
 open Lean Meta Elab
 namespace Blaster.Optimize
 
+
 @[always_inline, inline]
-def getMatchAlts (args : Array Expr) (mInfo : MatchInfo) : Array Expr :=
- let auxApp := Expr.beta mInfo.instApp (args.take mInfo.getFirstAltPos)
- getLambdaBoundedBinderTypes auxApp mInfo.numAlts
+def getMatchAlts (args : Array Expr) (mInfo : MatchInfo) : TranslateEnvT (Array Expr) := do
+ let i_args := args.take mInfo.getFirstDiscrPos
+ let genApp := mkAppN mInfo.instApp i_args
+ match (← get).optEnv.memCache.matchAltsCache.get? genApp with
+ | some alts => return alts
+ | none =>
+    let auxApp := betaLambda mInfo.instApp (args.take mInfo.getFirstAltPos)
+    let alts := getLambdaBoundedBinderTypes auxApp mInfo.numAlts
+    -- update cache
+    modify (fun env => { env with optEnv.memCache.matchAltsCache :=
+                                  env.optEnv.memCache.matchAltsCache.insert genApp alts })
+    return alts
 
 /-- Return `true` is p is a nat, integer or string literal expression. -/
 def isCstLiteral (p : Expr) : Bool :=
@@ -591,7 +601,7 @@ def matchExprRewriter
     TranslateEnvT (Option α) := do
     let discrs := args.extract mInfo.getFirstDiscrPos mInfo.getFirstAltPos
     let rhs := args.extract mInfo.getFirstAltPos mInfo.arity
-    commonMatchRewriter discrs (getMatchAlts args mInfo) rhs args[mInfo.getFirstDiscrPos - 1]!
+    commonMatchRewriter discrs (← getMatchAlts args mInfo) rhs args[mInfo.getFirstDiscrPos - 1]!
 
   where
     commonMatchRewriter

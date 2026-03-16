@@ -11,7 +11,7 @@ private partial def isCstMatchPropAux (stack : List Expr) : TranslateEnvT Bool :
   match stack with
   | [] => return true
   | p :: xs =>
-    if (← isConstructor p) then isCstMatchPropAux xs
+    if (← isNormConstructor p) then isCstMatchPropAux xs
     else
      match dite'? p with
      | some (_sort, _cond, e1, e2) =>
@@ -33,7 +33,7 @@ private partial def isCstMatchPropAux (stack : List Expr) : TranslateEnvT Bool :
 
 
 /--  Return `true` only when
-      isConstructor p ∨g
+      isNormConstructor p ∨g
       ( p := Blaster.dite' c (fun h : c => e₁) (fun h : ¬ c => e₂) ∧ isCstMatchProp e₁ ∧ isCstMatchProp e₂ ) ∨
       ( p := match e₁, ..., eₙ with
               | p₍₁₎₍₁₎, ..., p₍₁₎₍ₙ₎ => t₁
@@ -56,7 +56,7 @@ private partial def isCstMatchPropAux (stack : List Expr) : TranslateEnvT Bool :
      -  ∀ i ∈ [1..n], isExplicit xᵢ → isCstProp xᵢ ∨ isPropFunType f xₓ
      with
        - isCstProp e := isCstMatchProp e IF funpropagaton
-         isCstProp e := isConstructor e  Otherwise
+         isCstProp e := isNormConstructor e  Otherwise
        - isPropFunType e := isProp e.Type ∨ isFunType' e.Type
     NOTE: constructors may contain free variables.
 -/
@@ -72,7 +72,7 @@ partial def allExplicitParamsAreCtor (f : Expr) (args: Array Expr) (funPropagati
       if i < pInfoSize then
         if p.isExplicit
         then
-          let cstProp ← if funPropagation then isCstMatchProp e else isConstructor e
+          let cstProp ← if funPropagation then isCstMatchProp e else isNormConstructor e
           if (← pure cstProp <||> isPropFunType p e)
           then loop (i+1) stop pInfoSize (atLeastOneExplicitCstr || cstProp)
           else return false
@@ -102,6 +102,110 @@ partial def allExplicitParamsAreCtor (f : Expr) (args: Array Expr) (funPropagati
      if p.isProp then return true
      isFunExpr e
 
+partial def getNamedPatternExpr (p : Expr) : TranslateEnvT Expr := do
+ match p with
+ | Expr.const .. | Expr.lit .. | Expr.fvar .. | Expr.mvar .. => return p
+ | Expr.app .. =>
+   let (f, args) := getAppFnWithArgs p
+   match f with
+   | Expr.const n _ =>
+        if n == ``namedPattern then
+          getNamedPatternExpr args[2]!
+        else
+          let mut args := args
+          let pInfo ← getFunEnvInfo f
+          for i in [:args.size] do
+            if i < pInfo.paramsInfo.size then
+              if pInfo.paramsInfo[i]!.isExplicit then
+                args ← args.modifyM i getNamedPatternExpr
+            else
+              args ← args.modifyM i getNamedPatternExpr
+          return mkAppN f args
+   | _ => throwEnvError "getNamedPatternExpr: const expression expected but got {reprStr f}"
+ | _ => throwEnvError "getNamedPatternExpr: unexpected pattern expression: {reprStr p}"
+
+inductive MatchResult where
+  | NoMatch : MatchResult -- result when cannot unify
+  | UnifyMatch : MatchResult -- result unifies such that all mvars in pattern match have been assigned
+  | PotentialMatch : MatchResult -- result unifies but not all mvars in pattern match have been assigned
+deriving Repr
+
+
+/-- Performs unification on lhs and rhs
+     - Return `UnifyMatch` when both `lhs` and `rhs` can unify up to metavariable
+     - Return `PotentialMatch` when `lhs` unifies with `rhs` before lhs reduces to a ground term (i.e., a unary constructor or a metavariable), e.g.,
+         - `lhs := some (.Int.ofNat y)` and `rhs := some x`
+     - Return `NoMatch` when `lhs` cannot be unified with `rhs`.
+-/
+partial def isPatternMatch (lhs : Expr) (rhs : Expr) : TranslateEnvT MatchResult := do
+  match lhs, rhs with
+  | Expr.lit _, Expr.lit _
+  | Expr.fvar _, Expr.fvar _ =>
+      -- NOTE: fvar in pattern match may correspond to polymorphic types
+      if lhs == rhs then return .UnifyMatch else return .NoMatch
+
+  | Expr.const n1 _, Expr.const n2 _ =>
+      if lhs == rhs then return .UnifyMatch
+      else if (← isCtorName n1) && !(← isCtorName n2) then return .PotentialMatch -- case when lhs is an expression/axiom/globale variable
+      else return .NoMatch
+
+  | Expr.const .., _ =>
+      match rhs.getAppFn' with
+      | c2@(Expr.const ..) => isPatternMatch lhs c2
+      | _ => return .PotentialMatch -- case when lhs is an expression/fvar/mvar
+
+  | Expr.mvar v, _ =>
+      -- assign mvar with rhs
+      v.assign rhs
+      return .UnifyMatch
+
+  | _, Expr.lit (Literal.strVal _) => isPatternMatch lhs (rhs.toCtorIfLit)
+
+  | Expr.app (Expr.app (Expr.app (Expr.app (Expr.const ``namedPattern _) _t) pn) pe) _ph, _ =>
+       -- assigning named pattern mvars
+       pn.mvarId!.assign (← getNamedPatternExpr pe)
+       isPatternMatch pe rhs
+
+  | Expr.app (Expr.app (Expr.const ``Nat.add _) (Expr.lit (Literal.natVal n1))) pn, Expr.lit (Literal.natVal n2) =>
+       if n2 < n1 then return .NoMatch
+       else isPatternMatch pn (← evalBinNatOp Nat.sub n2 n1)
+
+  | Expr.app (Expr.app p@(Expr.const ``Nat.add _) (Expr.lit (Literal.natVal n1))) pn,
+    Expr.app (Expr.app (Expr.const ``Nat.add _) (Expr.lit (Literal.natVal n2))) e =>
+      if n1 ≤ n2 then
+        isPatternMatch pn (mkApp2 p (← evalBinNatOp Nat.sub n2 n1) e)
+      else return .NoMatch
+
+  | Expr.app f1 a1, Expr.app f2 a2 =>
+       match ← isPatternMatch f1 f2 with
+       | p@.NoMatch => return p
+       | _ => isPatternMatch a1 a2
+
+  | Expr.app .., _ =>
+      match rhs with
+      | Expr.const n2 _ =>
+           if !(← isCtorName n2)
+           then return .PotentialMatch -- case when lhs is an expression/axiom/globale variable
+           else return .NoMatch
+      | Expr.fvar _
+      | Expr.mvar _ => return .PotentialMatch
+      | _ => return .NoMatch
+
+  | _, _ => return .NoMatch
+
+
+@[always_inline, inline]
+def isUnifyMatchResult (x : MatchResult) : Bool :=
+  match x with
+  | .UnifyMatch => true
+  | _ => false
+
+@[always_inline, inline]
+def isPotentialMatchResult (x : MatchResult) : Bool :=
+  match x with
+  | .PotentialMatch => true
+  | _ => false
+
 /-- Given `m := f x₁ ... xₙ` with `f` corresponding to a match function
     and `mInfo` the corresponding matcher info, perform the following:
      - When `¬ allMatchDiscrsAreCtor x₁ ... xₙ minfo`:
@@ -130,6 +234,41 @@ def reduceMatch? (f : Expr) (args : Array Expr) (mInfo : MatchInfo) : TranslateE
    where
 
     @[always_inline, inline]
+    joinMatchResult (x : MatchResult) (y : MatchResult) : MatchResult :=
+      match x, y with
+      | p@.NoMatch, _
+      | _, p@.NoMatch => p
+      | p@.PotentialMatch, _
+      | _, p@.PotentialMatch => p
+      | _, _ => x
+
+    @[always_inline, inline]
+    tryReduction? (args : Array Expr) : TranslateEnvT (Option Expr) := do
+      let alts ← getMatchAlts args mInfo
+      let mut isPrevPotentialMatch := false
+      for i in [mInfo.getFirstAltPos: mInfo.arity] do
+        let altIdx := i - mInfo.getFirstAltPos
+        let altsMeta ← forallMetaTelescopeEnv alts[altIdx]!
+        let lhs := altsMeta.instExpr.getAppArgs
+        let mut match_hit := .UnifyMatch
+        for j in mInfo.getDiscrRange do
+           let idxLhs := j - mInfo.getFirstDiscrPos
+           let pattern := lhs[idxLhs]!
+           let unifyRes ← isPatternMatch pattern args[j]!
+           match_hit := joinMatchResult match_hit unifyRes
+        if isUnifyMatchResult match_hit && !isPrevPotentialMatch then
+          let betaRes ← betaLambdaEnv args[i]! altsMeta.mvarArgs
+          let r ← instantiateMVars betaRes.betaReduced
+          -- check if match applied to extra arguments
+          let extra_args := args.extract mInfo.arity args.size
+          if extra_args.isEmpty
+          then return r
+          else return mkAppN r extra_args
+        -- update prevPotentialMatch
+        isPrevPotentialMatch := isPrevPotentialMatch || isPotentialMatchResult match_hit
+       return none
+
+    @[always_inline, inline]
     tryReduceAndCache (m : Expr) (args : Array Expr) (useCache : Bool) : TranslateEnvT (Option Expr) := do
        let res ← tryReduction? args
        unless !useCache do
@@ -138,28 +277,9 @@ def reduceMatch? (f : Expr) (args : Array Expr) (mInfo : MatchInfo) : TranslateE
 
     allMatchDiscrsAreCtor (args : Array Expr) (idx : Nat) (stop : Nat) : TranslateEnvT Bool := do
      if idx ≥ stop then return true
-     else if !(← isConstructor args[idx]!) then return false
+     else if !(← isNormConstructor args[idx]!) then return false
      else allMatchDiscrsAreCtor args (idx + 1) stop
 
-    @[always_inline, inline]
-    commonMatchReduction?
-      (auxApp : Expr) (args : Array Expr) (hs : Array Expr) : TranslateEnvT (Option Expr) := do
-        let auxApp ← whnf (mkAppN auxApp hs)
-        let auxAppFn := auxApp.getAppFn
-        let mut idx := mInfo.getFirstAltPos
-        for h in hs do
-          if auxAppFn == h then
-            let result := mkAppN args[idx]! auxApp.getAppArgs
-            let result := mkAppN result (args.extract (mInfo.getFirstAltPos + mInfo.numAlts) args.size)
-            return headBeta' result
-          idx := idx + 1
-        return none
-
-    tryReduction? (args : Array Expr) : TranslateEnvT (Option Expr) := do
-      -- NOTE: simplifies match only when all the discriminators are constructors
-      let auxApp := betaLambda mInfo.instApp (args.take mInfo.getFirstAltPos)
-      lambdaBoundedTelescope auxApp mInfo.numAlts fun hs _t =>
-         commonMatchReduction? auxApp args hs
 
 /-- Apply the following constant propagation rules on match expressions, such that:
     Given match₁ e₁, ..., eₙ with
@@ -291,10 +411,9 @@ def matchReduction? (f : Expr) (args : Array Expr) (mInfo : MatchInfo) (resolveD
     resolveMVarsDiscrs (args : Array Expr) (idx : Nat) (stop : Nat) : TranslateEnvT (Array Expr) := do
       if idx ≥ stop then return args
       else
-        let e := args[idx]!
-        if e.isMVar then
-          let some v ← getExprMVarAssignment? e.mvarId!
-            | throwEnvError "resolveMVarsDiscrs: assignment expected for meta variable {e} !!!"
+        if args[idx]!.isMVar then
+          let some v ← getExprMVarAssignment? args[idx]!.mvarId!
+            | throwEnvError "resolveMVarsDiscrs: assignment expected for meta variable {args[idx]!} !!!"
           resolveMVarsDiscrs (args.set! idx v) (idx + 1) stop
         else resolveMVarsDiscrs args (idx + 1) stop
 
@@ -339,7 +458,7 @@ def optimizeMatchAlt
   (args : Array Expr) (mInfo : MatchInfo) (altIdx : Nat) (rhs : Expr)
   (stack : List OptimizeStack) : TranslateEnvT (List OptimizeStack) := withLocalContext $ do
  let currIdx := altIdx - mInfo.getFirstAltPos
- let alts := getMatchAlts args mInfo
+ let alts ← getMatchAlts args mInfo
  let h ← addNotEqPatternToContext args mInfo alts (← getMatchContext) 0 currIdx
  forallTelescope alts[currIdx]! fun xs b => do
  let lhs := b.getAppArgs
@@ -465,7 +584,7 @@ where
   @[always_inline, inline]
   matchInHyps? (mInfo : MatchInfo) (args : Array Expr) : TranslateEnvT (Option MatchElimResult) := do
     let h := (← get).optEnv.matchInContext
-    let alts := getMatchAlts args mInfo
+    let alts ← getMatchAlts args mInfo
     for i in [mInfo.getFirstAltPos : mInfo.arity] do
       let altIdx := i - mInfo.getFirstAltPos
       let (inContext, altArgs) ← allPatternsInHyp mInfo args alts[altIdx]! h
@@ -503,7 +622,7 @@ where
   @[always_inline, inline]
   lastPatternReduction? (mInfo : MatchInfo) (args : Array Expr) : TranslateEnvT (Option MatchElimResult) := do
      let h := (← get).optEnv.matchInContext
-     let alts := getMatchAlts args mInfo
+     let alts ← getMatchAlts args mInfo
      -- all last patterns are FVars
      if (← allFVarsPatterns alts[alts.size - 1]!) then
        for i in [:alts.size - 1] do

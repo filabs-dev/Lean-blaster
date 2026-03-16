@@ -60,7 +60,7 @@ def optimizeProjection? (n : Name) (idx : Nat) (s : Expr) : TranslateEnvT (Optio
       let some argInfo ← isMatcher? f | return none
       let idxType := argInfo.getFirstDiscrPos - 1
       let retType ← inferTypeEnv (mkProj n idx s)
-      let alts := getMatchAlts args argInfo
+      let alts ← getMatchAlts args argInfo
       let mut pargs := args
       for i in [argInfo.getFirstAltPos : argInfo.arity] do
         let altIdx := i - argInfo.getFirstAltPos

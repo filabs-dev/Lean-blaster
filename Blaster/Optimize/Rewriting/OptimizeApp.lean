@@ -19,14 +19,14 @@ namespace Blaster.Optimize
      - When `isOpaqueRecFun f #[x₁ ... xₙ] ∧ allExplicitParamsAreCtor f #[x₁ ... xₙ]
           - When some auxFun ← unfoldOpaqueFunDef f #[x₁ ... xₙ]
              - When some body ← getFunBody auxFun.getAppFn'
-                - return `Expr.beta body auxFun.getAppArgs`
+                - return `betaLambdaEnv body auxFun.getAppArgs`
              - Otherwise:
                 - return ⊥
           - Otherwise:
               - return none
      - When `isRecursiveFun f ∧ ¬ isOpaqueFunExpr f #[x₁ ... xₙ] ∧ allExplicitParamsAreCtor f #[x₁ ... xₙ]
          - When some body ← getFunBody f:
-             - return `Expr.beta body #[x₁ ... xₙ]`
+             - return `betaLambdaEnv body #[x₁ ... xₙ]`
          - Otherwise:
              - return ⊥
      - Otherwise:
