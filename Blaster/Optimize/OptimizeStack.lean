@@ -112,6 +112,12 @@ def restoreMVarDecls (optDecls : Option MVarIdDecls) : TranslateEnvT Unit :=
                                      decls := m.decls.insert d.mvarId d.decl }
       decls.forM handleDecl
 
+@[always_inline, inline]
+def skipRewriteCache (a : Expr) : TranslateEnvT Bool := do
+  if ← isSkipRewriteCache
+  then return a.hasMVar
+  else return false
+
 def stackContinuity (stack : List OptimizeStack) (optExpr : Expr) (skipCache := false) : TranslateEnvT OptimizeContinuity := do
   match stack with
   | [] => return Sum.inr optExpr
@@ -295,12 +301,6 @@ def stackContinuity (stack : List OptimizeStack) (optExpr : Expr) (skipCache := 
   | _ => throwEnvError "stackContinuity: unexpected optimize stack continuity {reprStr stack} !!!"
 
   where
-    @[always_inline, inline]
-    skipRewriteCache (a : Expr) : TranslateEnvT Bool := do
-      if ← isSkipRewriteCache
-      then return a.hasMVar
-      else return false
-
     /-- Given a function `f := Expr const n l` perform the following:
          - When `n := mInfo ∈ isMatcherCache` (i.e., match info already optimized)
              - return `none`
@@ -338,9 +338,12 @@ def optimizeIfThenElse? (f : Expr) (args : Array Expr) (stack : List OptimizeSta
 def isInOptimizeEnvCache (a : Expr) (stack : List OptimizeStack) (resetCacheFlag : Bool) (mvarDecls : Option MVarIdDecls) : TranslateEnvT (Sum (List OptimizeStack) OptimizeContinuity) := do
   -- NOTE: Always consider global context when `a` does not contain any FVar/MVar.
   let isGlobal := !(hasVar a) || (← isGlobalContext)
-  match (← isInOptimizeCache? a isGlobal) with
-  | some b => Sum.inr <$> stackContinuity stack b
-  | none => return Sum.inl (.InitOptimizeReturn a isGlobal resetCacheFlag mvarDecls :: stack)
+  if ← skipRewriteCache a then
+    return Sum.inl (.InitOptimizeReturn a isGlobal resetCacheFlag mvarDecls :: stack)
+  else
+    match (← isInOptimizeCache? a isGlobal) with
+    | some b => Sum.inr <$> stackContinuity stack b
+    | none => return Sum.inl (.InitOptimizeReturn a isGlobal resetCacheFlag mvarDecls :: stack)
 
   where
     hasVar (e : Expr) : Bool := e.hasFVar || e.hasMVar

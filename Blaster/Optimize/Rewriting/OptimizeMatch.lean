@@ -257,8 +257,7 @@ def reduceMatch? (f : Expr) (args : Array Expr) (mInfo : MatchInfo) : TranslateE
            let unifyRes ← isPatternMatch pattern args[j]!
            match_hit := joinMatchResult match_hit unifyRes
         if isUnifyMatchResult match_hit && !isPrevPotentialMatch then
-          let betaRes ← betaLambdaEnv args[i]! altsMeta.mvarArgs
-          let r ← instantiateMVars betaRes.betaReduced
+          let r ← instantiateMVars $ betaLambda args[i]! altsMeta.mvarArgs
           -- check if match applied to extra arguments
           let extra_args := args.extract mInfo.arity args.size
           if extra_args.isEmpty
@@ -335,19 +334,14 @@ def constMatchPropagation?
     pushMatchInLambda (f : Expr) (args : Array Expr) (idxDiscr : Nat) (e : Expr) : TranslateEnvT Expr := do
        -- NOTE: we can safely telescope as allDiscrsAreCstMatch guarantees match/ite are not functions
        lambdaTelescope e fun fvars body => do
-         let args := args.set! idxDiscr body
-         let body' := Option.getD (← reduceMatch? f args mInfo) (mkAppN f args)
-         mkLambdaFVars' fvars body'
+         mkLambdaFVars' fvars (mkAppN f (args.set! idxDiscr body))
 
     pushMatchInDIteExpr (f : Expr) (args : Array Expr) (idxDiscr : Nat) (e : Expr) : TranslateEnvT Expr := do
       match e with
       | Expr.lam n t body bi =>
-           if body.hasLooseBVars then
-             pushMatchInLambda f args idxDiscr e
-           else
-             let args := args.set! idxDiscr body
-             let body' := Option.getD (← reduceMatch? f args mInfo) (mkAppN f args)
-             return Expr.lam n t body' bi
+           if body.hasLooseBVars
+           then pushMatchInLambda f args idxDiscr e
+           else return Expr.lam n t (mkAppN f (args.set! idxDiscr body)) bi
 
       | _ => throwEnvError "pushMatchInDIteExpr: lambda term expected !!!"
 

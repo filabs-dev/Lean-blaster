@@ -672,7 +672,7 @@ def toColorThree (x : Option Nat) : Color :=
 --      ¬ a < 10 ∧
 --      ((¬ a < 100 → true = beqColor .transparent x) ∧
 --      (a < 100 → true = beqColor .black x)))
--- NOTE: Lean4 already applied structural equivalence between toColorFour.match_1 and toColorOne.match_1
+-- NOTE: Lean4 already applied structural equivalence between toColorThree.match_1 and toColorOne.match_1
 -- NOTE: Test cases to ensure that simplification rule can transitively detect
 -- that all path reduce to constant values
 #testOptimize [ "MatchOverFun_3" ] (norm-result: 1)
