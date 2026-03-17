@@ -78,25 +78,27 @@ def isNullaryCtor (c : Name) : TranslateEnvT Bool := do
  TODO: extends check to also consider parametric constructor for which each parameter type satisfy `isSortOrInhabited`.
 -/
 def isSortOrInhabited (t : Expr) (existsQuantifier := false) : TranslateEnvT Bool := do
- if (← isPropEnv t) then return false
- else
-   match t.getAppFn' with
-   | Expr.const n _ =>
-       if (← isClassConstraint n) then return true -- break if class constraint
-       else match (← getConstEnvInfo n) with
-            | ConstantInfo.inductInfo indVal =>
-                for ctorName in indVal.ctors do
-                  -- inductive type has at least one nullary constructor
-                  if (← isNullaryCtor ctorName) then return true
-                -- check if InHabited instance exists for t
-                hasInhabitedInstance t
-            | _ => isSortType t
-   | _ => isSortType t
+ match ← inferTypeEnv t with
+ | Expr.sort u =>
+      if u.isAlwaysZero then return false
+      match t.getAppFn' with
+      | Expr.const n _ =>
+          if (← isClassConstraint n) then return true -- break if class constraint
+          else match (← getConstEnvInfo n) with
+               | ConstantInfo.inductInfo indVal =>
+                   for ctorName in indVal.ctors do
+                     -- inductive type has at least one nullary constructor
+                     if (← isNullaryCtor ctorName) then return true
+                   -- check if InHabited instance exists for t
+                   hasInhabitedInstance t
+               | _ => isSortType t
+      | _ => isSortType t
+ | _ => return false
 
  where
    isSortType (t : Expr) : TranslateEnvT Bool :=
      if existsQuantifier then return t.isProp
-     else isTypeEnv t
+     else return true
 
 /-- Return `! e` when `b = false`. Otherwise return `e`. -/
 def toBoolNotExpr (b : Bool) (e : Expr) : TranslateEnvT Expr := do

@@ -139,13 +139,15 @@ deriving Repr
 -/
 partial def isPatternMatch (lhs : Expr) (rhs : Expr) : TranslateEnvT MatchResult := do
   match lhs, rhs with
-  | Expr.lit _, Expr.lit _
-  | Expr.fvar _, Expr.fvar _ =>
-      -- NOTE: fvar in pattern match may correspond to polymorphic types
-      if lhs == rhs then return .UnifyMatch else return .NoMatch
+  | Expr.lit l1, Expr.lit l2 =>
+        if l1 == l2 then return .UnifyMatch else return .NoMatch
+
+  | Expr.fvar fv1, Expr.fvar fv2 =>
+        -- NOTE: fvar in pattern match may correspond to polymorphic types
+        if fv1 == fv2 then return .UnifyMatch else return .NoMatch
 
   | Expr.const n1 _, Expr.const n2 _ =>
-      if lhs == rhs then return .UnifyMatch
+      if n1 == n2 then return .UnifyMatch
       else if (← isCtorName n1) && !(← isCtorName n2) then return .PotentialMatch -- case when lhs is an expression/axiom/globale variable
       else return .NoMatch
 
@@ -168,12 +170,12 @@ partial def isPatternMatch (lhs : Expr) (rhs : Expr) : TranslateEnvT MatchResult
 
   | Expr.app (Expr.app (Expr.const ``Nat.add _) (Expr.lit (Literal.natVal n1))) pn, Expr.lit (Literal.natVal n2) =>
        if n2 < n1 then return .NoMatch
-       else isPatternMatch pn (← evalBinNatOp Nat.sub n2 n1)
+       else isPatternMatch pn (mkRawNatLit (Nat.sub n2 n1))
 
   | Expr.app (Expr.app p@(Expr.const ``Nat.add _) (Expr.lit (Literal.natVal n1))) pn,
     Expr.app (Expr.app (Expr.const ``Nat.add _) (Expr.lit (Literal.natVal n2))) e =>
       if n1 ≤ n2 then
-        isPatternMatch pn (mkApp2 p (← evalBinNatOp Nat.sub n2 n1) e)
+        isPatternMatch pn (mkApp2 p (mkRawNatLit (Nat.sub n2 n1)) e)
       else return .NoMatch
 
   | Expr.app f1 a1, Expr.app f2 a2 =>

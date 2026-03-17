@@ -169,9 +169,6 @@ structure MemoizeEnv where
   /-- Cache memoizing the isInductiveType result -/
   isInductiveCache : Std.HashMap Lean.Name Bool
 
-  /-- Cache memoizing the isResolvableType result -/
-  isResolvableCache : Std.HashMap Lean.Expr Bool
-
   /-- Cache memoizing the getMatcherRecInfo? result -/
   getMatcherCache : Std.HashMap Lean.Name (Option MatcherRecInfo)
 
@@ -196,17 +193,11 @@ structure MemoizeEnv where
   /-- Cache memoizing getFunBody result -/
   getFunBodyCache : Std.HashMap Lean.Expr (Option Lean.Expr)
 
-  /-- Cache memoizing isProp result -/
-  isPropCache : Std.HashMap Lean.Expr Bool
-
   /-- Cache memoizing match to ite normalization -/
   isMatchToIte : Std.HashMap Lean.Name Bool
 
   /-- Cache memoizing isNotFun result -/
   isNotFunCache : Std.HashMap Lean.Expr Bool
-
-  /-- Cache memoizing isType result. -/
-  isTypeCache : Std.HashMap Lean.Expr Bool
 
   /-- Cache memoizing getMatchAlts result -/
   matchAltsCache : Std.HashMap Expr (Array Expr)
@@ -223,7 +214,6 @@ instance : Inhabited MemoizeEnv where
     isInstanceCache := Std.HashMap.emptyWithCapacity,
     isClassCache := Std.HashMap.emptyWithCapacity,
     isInductiveCache := Std.HashMap.emptyWithCapacity,
-    isResolvableCache := Std.HashMap.emptyWithCapacity,
     getMatcherCache := Std.HashMap.emptyWithCapacity,
     getConstInfoCache := Std.HashMap.emptyWithCapacity,
     inferTypeCache := Std.HashMap.emptyWithCapacity,
@@ -232,10 +222,8 @@ instance : Inhabited MemoizeEnv where
     getFunEnvInfoCache := Std.HashMap.emptyWithCapacity,
     isCstMatchPropCache := Std.HashMap.emptyWithCapacity,
     getFunBodyCache := Std.HashMap.emptyWithCapacity,
-    isPropCache := Std.HashMap.emptyWithCapacity,
     isMatchToIte := Std.HashMap.emptyWithCapacity,
     isNotFunCache := Std.HashMap.emptyWithCapacity,
-    isTypeCache := Std.HashMap.emptyWithCapacity,
     matchAltsCache := Std.HashMap.emptyWithCapacity,
     betaLambdaCache := Std.HashMap.emptyWithCapacity
     forallMetaCache := Std.HashMap.emptyWithCapacity
@@ -644,17 +632,6 @@ def isCtorExpr (e : Expr) : TranslateEnvT Bool := do
  match e with
  | Expr.const n _ => return (← getConstEnvInfo n).isCtor
  | _ => return false
-
-/-- Same as the default `isProp` but cache result. -/
-def isPropEnv (e : Expr) : TranslateEnvT Bool := do
-  match (← get).optEnv.memCache.isPropCache.get? e with
-  | some b => return b
-  | none =>
-      let b ← isProp e
-      modify (fun env => { env with
-                               optEnv.memCache.isPropCache :=
-                               env.optEnv.memCache.isPropCache.insert e b })
-      return b
 
 /-- set optimize option `inPatternMatchin` to `h`. -/
 def setInPatternMatching (h : Std.HashSet FVarId) : TranslateEnvT Unit := do
@@ -1566,38 +1543,25 @@ inductive ResolveTypeStack where
  | InitExpr (t : Expr) : ResolveTypeStack
  | ArgsExpr (f : Expr) (args : Array Expr) (idx : Nat) (stop : Nat) : ResolveTypeStack
 
-/-- Same as the default `isType` but cache result. -/
-def isTypeEnv (e : Expr) : TranslateEnvT Bool := do
-  match (← get).optEnv.memCache.isTypeCache.get? e with
-  | some b => return b
-  | none =>
-      let b ← isType e
-      modify (fun env => { env with
-                               optEnv.memCache.isTypeCache :=
-                               env.optEnv.memCache.isTypeCache.insert e b })
-      return b
+/-- Same as the default `isProp` but cache result. -/
+def isPropEnv (e : Expr) : TranslateEnvT Bool := do
+  match ← inferTypeEnv e with
+  | Expr.sort u => return u.isAlwaysZero
+  | _ => return false
 
-
-/-- Return `true` is `t` is a potential resolvable type -/
-private def isResolvableTypeAux (t : Expr) : TranslateEnvT Bool := do
-  if (← isPropEnv t) then return false
-  else match t.getAppFn' with
-       | Expr.const n _ =>
-            if (← isClassConstraint n) then return false
-            else if (← getConstEnvInfo n).isInductive then return false
-            else isTypeEnv t
-       | _ => isTypeEnv t
 
 /-- Return `true` is `t` is a potential resolvable type -/
 def isResolvableType (t : Expr) : TranslateEnvT Bool := do
-  match (← get).optEnv.memCache.isResolvableCache.get? t with
-  | some b => return b
-  | none =>
-       let b ← isResolvableTypeAux t
-       modify (fun env => { env with
-                                optEnv.memCache.isResolvableCache :=
-                                env.optEnv.memCache.isResolvableCache.insert t b })
-       return b
+  match t.getAppFn' with
+   | Expr.const n _ =>
+        if (← isClassConstraint n) then return false
+        let cinfo ← getConstEnvInfo n
+        if cinfo.isInductive then return false
+        let t ← if cinfo.type.hasMVar then instantiateMVars cinfo.type else pure cinfo.type
+        match t with
+        | Expr.sort u => return !u.isAlwaysZero
+        | _ => return false
+   | _ => return false
 
 /-- Given `t x₀ .. xₙ` a type expression, this function resolves type
     abbreviation by performing the following:
