@@ -25,7 +25,8 @@ partial def optimizeExprAux (stack : List OptimizeStack) : TranslateEnvT Expr :=
               | Sum.inr e' => return e'
               | Sum.inl stack' => optimizeExprAux stack'
 
-          | Expr.mvar .. => optimizeExprAux (← normMVar e i_stack)
+          | Expr.mvar mv =>
+              optimizeExprAux (.InitOptimizeExpr (← getMVarValue mv) :: i_stack)
 
           | Expr.sort l =>
               -- sort is used for Type u, Prop, etc
@@ -88,6 +89,7 @@ partial def optimizeExprAux (stack : List OptimizeStack) : TranslateEnvT Expr :=
 
   | .AppOptimizeImplicitArgs f args idx startIdx stopIdx pInfo :: xs =>
        if idx ≥ stopIdx then
+         let args ← resolveMVarsArgs args
          if isBlasterDiteConst f && args.size ≥ 2 then
            -- applying choice reduction to avoid optimizing unreachable arguments in Blaster.dite'
            let condOpt := .InitOptimizeExpr args[1]!
@@ -178,6 +180,15 @@ partial def optimizeExprAux (stack : List OptimizeStack) : TranslateEnvT Expr :=
 
   where
 
+    @[always_inline, inline]
+    resolveMVarsArgs (args : Array Expr) : TranslateEnvT (Array Expr) :=
+      let rec visit (idx : Nat) (stop : Nat) (args : Array Expr) : TranslateEnvT (Array Expr) := do
+         if idx ≥ stop then return args
+         else if args[idx]!.isMVar
+         then visit (idx + 1) stop (args.set! idx (← getMVarValue args[idx]!.mvarId!))
+         else visit (idx + 1) stop args
+      visit 0 args.size args
+
     /-- Given `e := Expr.fVar fv` perform the following:
          - When `some v := fv.getValue?`
              - return `Sum.inl (.InitOptimizeExpr v :: stack)`
@@ -191,17 +202,6 @@ partial def optimizeExprAux (stack : List OptimizeStack) : TranslateEnvT Expr :=
         | none => stackContinuity stack (← mkExpr e)
         | some v => return Sum.inl (.InitOptimizeExpr v :: stack)
 
-    /-- Given `e := Expr.mvar m` perform the following:
-         - When `some v := getExprMVarAssignment? m
-             - return `Sum.inl (.InitOptimizeExpr v :: stack)`
-         - Otherwise:
-             - return ⊥
-    -/
-    @[always_inline, inline]
-    normMVar (e : Expr) (stack : List OptimizeStack) : TranslateEnvT (List OptimizeStack) := do
-      let some v ← getExprMVarAssignment? e.mvarId!
-            | throwEnvError "normMVar: assignment expected for meta variable {e} !!!"
-      return .InitOptimizeExpr v :: stack
 
     @[always_inline, inline]
     inlineLet (v : Expr) (body : Expr) (stack : List OptimizeStack) : List OptimizeStack :=
@@ -217,10 +217,7 @@ partial def optimizeExprAux (stack : List OptimizeStack) : TranslateEnvT Expr :=
     optimizeDiteArg (e : Expr) (stack : List OptimizeStack) : TranslateEnvT (List OptimizeStack) := do
       match e with
       | Expr.lam n t b bi => return optimizeLambda n t b bi stack (inDite := true)
-      | Expr.mvar mvarId =>
-            let some v ← getExprMVarAssignment? mvarId
-                | throwEnvError "optimizeDiteArg: assignment expected for meta variable {mvarId} !!!"
-            optimizeDiteArg v stack
+      | Expr.mvar mvarId => optimizeDiteArg (← getMVarValue mvarId) stack
       | _ => return .InitOptimizeExpr e :: stack
 
     @[always_inline, inline]

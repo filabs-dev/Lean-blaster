@@ -1541,6 +1541,12 @@ instance : HAppend (Option MVarIdDecls) (Option MVarIdDecls) (Option MVarIdDecls
    | x, none => x
    | some a, some b => some (a ++ b)
 
+@[always_inline, inline]
+def getMVarValue (mvarId : MVarId) : TranslateEnvT Expr := do
+  match ← getExprMVarAssignment? mvarId with
+  | some v => return v
+  | none => throwEnvError "getMVarValue: assignment expected for meta variable {mvarId} !!!"
+
 @[inline] def assignMVar (mvarId : MVarId) (t : Expr) (val : Expr) : TranslateEnvT Unit := do
   let decl ← mvarId.getDecl
   modifyMCtx fun ⟨depth, m2, m3, m4, decls, m6, m7, eAssignment, m9⟩ =>
@@ -1577,15 +1583,11 @@ def betaLambdaEnv (e : Expr) (args : Array Expr) : TranslateEnvT BetaLambdaResul
 
   where
     getBetaReduce (e : Expr) (types : Array Expr) (args : Array Expr) : TranslateEnvT BetaLambdaResult := do
-      let getAssignment (mvarId : MVarId) : TranslateEnvT Expr := do
-          match (← getExprMVarAssignment? mvarId) with
-          | none => throwEnvError "betaLambdaEnv: value expected for mvar {mvarId}"
-          | some e => return e
       let assignMVars' (mvars : Array Expr) (types : Array Expr) (val : Array Expr) : TranslateEnvT Unit := do
         for h : i in [:mvars.size] do
           assignMVar mvars[i].mvarId! types[i]! val[i]!
       let assignMVars (mvars : Array Expr) (types : Array Expr) (val : Array Expr) : TranslateEnvT MVarIdDecls := do
-        let decls ← mvars.mapM (λ m => return ⟨m.mvarId!, ← m.mvarId!.getDecl, ← getAssignment m.mvarId!⟩)
+        let decls ← mvars.mapM (λ m => return ⟨m.mvarId!, ← m.mvarId!.getDecl, ← getMVarValue m.mvarId!⟩)
         assignMVars' mvars types val
         return decls
       match (← get).optEnv.memCache.betaLambdaCache.get? (e, types.size) with
