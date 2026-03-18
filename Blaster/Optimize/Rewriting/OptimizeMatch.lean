@@ -42,14 +42,7 @@ private partial def isCstMatchPropAux (stack : List Expr) : TranslateEnvT Bool :
         ∧ ∀ i ∈ [1..m], isCstMatchProp t₁ )
 -/
 @[always_inline, inline]
-  def isCstMatchProp (p : Expr) : TranslateEnvT Bool := do
-    match (← get).optEnv.memCache.isCstMatchPropCache.get? p with
-    | some b => return b
-    | none =>
-        let b ← isCstMatchPropAux [p]
-        modify (fun env => { env with optEnv.memCache.isCstMatchPropCache :=
-                                      env.optEnv.memCache.isCstMatchPropCache.insert p b})
-        return b
+def isCstMatchProp (p : Expr) : TranslateEnvT Bool := isCstMatchPropAux [p]
 
 /-- Given `f x₁ ... xₙ` return `true` when the following conditions are satisfied:
      -  ∃ i ∈ [1..n], isExplicit xᵢ ∧
@@ -140,14 +133,17 @@ deriving Repr
 partial def isPatternMatch (lhs : Expr) (rhs : Expr) : TranslateEnvT MatchResult := do
   match lhs, rhs with
   | Expr.lit l1, Expr.lit l2 =>
-        if l1 == l2 then return .UnifyMatch else return .NoMatch
+        if exprEq lhs rhs then return .UnifyMatch
+        else if l1 == l2 then return .UnifyMatch else return .NoMatch
 
   | Expr.fvar fv1, Expr.fvar fv2 =>
         -- NOTE: fvar in pattern match may correspond to polymorphic types
-        if fv1 == fv2 then return .UnifyMatch else return .NoMatch
+        if exprEq lhs rhs then return .UnifyMatch
+        else if fv1 == fv2 then return .UnifyMatch else return .NoMatch
 
   | Expr.const n1 _, Expr.const n2 _ =>
-      if n1 == n2 then return .UnifyMatch
+      if exprEq lhs rhs then return .UnifyMatch
+      else if n1 == n2 then return .UnifyMatch
       else if (← isCtorName n1) && !(← isCtorName n2) then return .PotentialMatch -- case when lhs is an expression/axiom/globale variable
       else return .NoMatch
 
@@ -273,7 +269,7 @@ def reduceMatch? (f : Expr) (args : Array Expr) (mInfo : MatchInfo) : TranslateE
     tryReduceAndCache (m : Expr) (args : Array Expr) (useCache : Bool) : TranslateEnvT (Option Expr) := do
        let res ← tryReduction? args
        unless !useCache do
-         modify (fun env => { env with optEnv.whnfCache := env.optEnv.whnfCache.insert m res})
+         updateWhnfCache m res
        return res
 
     allMatchDiscrsAreCtor (args : Array Expr) (idx : Nat) (stop : Nat) : TranslateEnvT Bool := do
@@ -390,28 +386,12 @@ def constMatchPropagation?
 
 /-- Given a match expression try reduceMatch? first and afterwards try constMatchpropagation?. -/
 @[always_inline, inline]
-def matchReduction? (f : Expr) (args : Array Expr) (mInfo : MatchInfo) (resolveDiscrMVars := false) : TranslateEnvT (Option Expr) :=
+def matchReduction? (f : Expr) (args : Array Expr) (mInfo : MatchInfo) : TranslateEnvT (Option Expr) :=
   withLocalContext $ do
-    if resolveDiscrMVars
-    then performReduction f (← resolveMVarsDiscrs args mInfo.getFirstDiscrPos mInfo.getFirstAltPos) mInfo
-    else performReduction f args mInfo
-
-  where
-    @[always_inline, inline]
-    performReduction (f : Expr) (args : Array Expr) (mInfo : MatchInfo) : TranslateEnvT (Option Expr) := do
-      -- try match reduction first
-      if let some r ← reduceMatch? f args mInfo then return r
-      -- try to apply match constant propagation rules
-      constMatchPropagation? f args mInfo
-
-    resolveMVarsDiscrs (args : Array Expr) (idx : Nat) (stop : Nat) : TranslateEnvT (Array Expr) := do
-      if idx ≥ stop then return args
-      else
-        if args[idx]!.isMVar then
-          let some v ← getExprMVarAssignment? args[idx]!.mvarId!
-            | throwEnvError "resolveMVarsDiscrs: assignment expected for meta variable {args[idx]!} !!!"
-          resolveMVarsDiscrs (args.set! idx v) (idx + 1) stop
-        else resolveMVarsDiscrs args (idx + 1) stop
+    -- try match reduction first
+    if let some r ← reduceMatch? f args mInfo then return r
+    -- try to apply match constant propagation rules
+    constMatchPropagation? f args mInfo
 
 @[always_inline, inline]
 private def addPatternInContext
@@ -668,7 +648,7 @@ def structEqMatch
         -- trace[Optimize.structEqMatch] "no equivalence for {reprStr f}"
         let auxApp ← mkLambdaFVars genFVars (mkAppN f (args.take (mInfo.getFirstDiscrPos - 1)))
         -- trace[Optimize.structEqMatch] "generic application for {reprStr f} got {reprStr auxApp}"
-        modify (fun env => { env with optEnv.matchCache := env.optEnv.matchCache.insert auxAppType auxApp })
+        updateMatchCache auxAppType auxApp
         return (f, args)
 
   where

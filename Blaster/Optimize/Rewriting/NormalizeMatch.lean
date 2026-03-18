@@ -18,8 +18,7 @@ def getMatchAlts (args : Array Expr) (mInfo : MatchInfo) : TranslateEnvT (Array 
     let auxApp := betaLambda mInfo.instApp (args.take mInfo.getFirstAltPos)
     let alts := getLambdaBoundedBinderTypes auxApp mInfo.numAlts
     -- update cache
-    modify (fun env => { env with optEnv.memCache.matchAltsCache :=
-                                  env.optEnv.memCache.matchAltsCache.insert genApp alts })
+    updateMatchAltsCache genApp alts
     return alts
 
 /-- Return `true` is p is a nat, integer or string literal expression. -/
@@ -706,8 +705,7 @@ def normMatchExpr? (args : Array Expr) (mInfo : MatchInfo) : TranslateEnvT (Opti
                    else return none
   | none =>
       let r ← matchExprRewriter mInfo args normMatchExprAux?
-      modify (fun env => {env with optEnv.memCache.isMatchToIte :=
-                              env.optEnv.memCache.isMatchToIte.insert mInfo.name r.isSome})
+      updateMatchToIteCache mInfo.name r.isSome
       return r
 
 initialize

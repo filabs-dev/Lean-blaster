@@ -60,22 +60,16 @@ abbrev TelescopeEnvT := StateRefT TelescopeEnv TranslateEnvT
 @[always_inline, inline]
 private def mkDecl (fvar : Expr) (userName : Name) (type : Expr) (bi : BinderInfo := BinderInfo.default) (kind : LocalDeclKind := .default) : TelescopeEnvT Unit := do
   let optClass ← isClassConstraintExpr? type
-  modify (fun env =>
-            let idx  := env.lctx.decls.size
-            let decl := LocalDecl.cdecl idx fvar.fvarId! userName type bi kind
-            let localInsts' :=
+  modify (fun ⟨⟨fvarIdToDecl, decls, c3⟩, localInsts, fvars⟩ =>
+            let decl := LocalDecl.cdecl decls.size fvar.fvarId! userName type bi kind
+            let localInsts :=
               match optClass with
-              | none => env.localInsts
+              | none => localInsts
               | some c =>
                 if decl.isImplementationDetail
-                then env.localInsts
-                else env.localInsts.push { className := c, fvar := fvar }
-            { env with
-                   lctx.fvarIdToDecl := env.lctx.fvarIdToDecl.insert fvar.fvarId! decl,
-                   lctx.decls := env.lctx.decls.push decl
-                   localInsts := localInsts'
-                   fvars := env.fvars.push fvar
-            })
+                then localInsts
+                else localInsts.push { className := c, fvar := fvar }
+            ⟨⟨fvarIdToDecl.insert fvar.fvarId! decl, decls.push decl, c3⟩, localInsts, fvars.push fvar⟩)
 
 @[always_inline, inline]
 private def forallTelescopeAuxAux
@@ -195,9 +189,7 @@ def forallMetaTelescopeEnv (type : Expr) : TranslateEnvT ForallMeta := do
   | none =>
        let instMeta ← process type #[]
        -- update cache
-       modify (fun env => { env with
-                                optEnv.memCache.forallMetaCache :=
-                                env.optEnv.memCache.forallMetaCache.insert type instMeta })
+       updateForallMetaCache type instMeta
        return instMeta
 
   where
@@ -332,11 +324,10 @@ def getFunEnvInfo (f : Expr) : TranslateEnvT FunEnvInfo := do
          let decl ← getFVarLocalDecl fv
          let isProp ← isPropEnv decl.type
          return acc.push { binderInfo := decl.binderInfo, isProp }
-       forallTelescope t fun fvars _ => do
-         let fInfo := { paramsInfo := ← fvars.foldlM handleFVar #[], type := t }
-         modify (fun env => { env with optEnv.memCache.getFunEnvInfoCache :=
-                                       env.optEnv.memCache.getFunEnvInfoCache.insert f fInfo })
-         return fInfo
+       let fInfo ← forallTelescope t fun fvars _ => do
+           pure { paramsInfo := ← fvars.foldlM handleFVar #[], type := t }
+       updateFunInfoCache f fInfo
+       return fInfo
 
 /-- Given `t := ∀ α₀ → ∀ α₂ → ... → αₙ` corresponding to function type and `x₁ ... xₘ` the
     function's applied arguments, determine the application type by properly

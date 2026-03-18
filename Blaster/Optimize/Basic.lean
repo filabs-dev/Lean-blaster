@@ -94,7 +94,7 @@ partial def optimizeExprAux (stack : List OptimizeStack) : TranslateEnvT Expr :=
            optimizeExprAux (condOpt :: .DiteChoiceWaitForCond f args pInfo startIdx :: xs)
          else if let some mInfo ← isMatcher? f then
             -- try match reduction rule first to avoid unnecessary optimization on discriminators
-            if let some r ← matchReduction? f args mInfo (resolveDiscrMVars := true) then
+            if let some r ← matchReduction? f args mInfo then
               optimizeExprAux (.InitOptimizeExpr r :: xs)
             else
               -- applying choice reduction and match constant propagation to

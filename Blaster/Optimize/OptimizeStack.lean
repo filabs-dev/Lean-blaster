@@ -141,8 +141,7 @@ def stackContinuity (stack : List OptimizeStack) (optExpr : Expr) (skipCache := 
        withLocalContext $ do
          withLocalDecl' n bi optExpr fun x => do
            let body' := instantiate1' body x
-           let isNotPropBody := !(← isPropEnv body')
-           let hyps ← addHypotheses optExpr x isNotPropBody
+           let hyps ← addHypotheses optExpr x !(← isPropEnv body')
            let hctx ← mkHypStackContext hyps
            let lctx ← mkLocalDeclStackContext (← mkLocalContext)
            return Sum.inl ( .InitOptimizeExpr body' :: .ForallWaitForBody x optExpr hctx lctx :: xs)
@@ -196,8 +195,7 @@ def stackContinuity (stack : List OptimizeStack) (optExpr : Expr) (skipCache := 
        -- update cache isMatcherCache
        if let Expr.const n _ := f then
          let argInfo := ({ name := n, nameExpr := f, instApp := optExpr, recInfo := mInfo } : MatchInfo)
-         modify (fun env => { env with optEnv.memCache.isMatcherCache :=
-                                       env.optEnv.memCache.isMatcherCache.insert n argInfo })
+         updateIsMatcherCache n argInfo
          -- apply optimization only on implicit parameters to remove mdata annotation
          -- we don't consider explicit parameters at this stage to avoid performing
          -- optimization on unreachable arguments

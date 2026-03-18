@@ -560,7 +560,7 @@ partial def getLambdaBinderInstantiatedTypes (e : Expr) (args : Array Expr) : Me
            loop b (types.push t) (i + 1)
       | _ => return types
     else return types
-  loop e #[] 0
+  loop e (Array.emptyWithCapacity args.size) 0
 
 /-- `(fun x => e) a` ==> `e[x/a]`. -/
 def headBeta' (e : Expr) : Expr :=

@@ -517,9 +517,7 @@ def getFunBody (f : Expr) : TranslateEnvT (Option Expr) := do
   | some m => return m
   | none =>
        let body ← getFunBodyAux? f
-       modify (fun env => { env with
-                                optEnv.memCache.getFunBodyCache :=
-                                env.optEnv.memCache.getFunBodyCache.insert f body })
+       updateFunBodyCache f body
        return body
 
 
@@ -541,13 +539,13 @@ def isUndefinedClassFunApp (e : Expr) : TranslateEnvT Bool := do
      - `n` is an inductive datatype ∧ n ∉ opaqueFuns;
 -/
 def isNotFunAux (e : Expr) : TranslateEnvT Bool := do
- let Expr.const n l := e | return false
+ let Expr.const n _ := e | return false
  if n == ``namedPattern then return true
  if (← isInstanceClass n) then return true
  if (← isMatchExpr e) then return true
  if (← isClassConstraint n) then return true
  if opaqueFuns.contains n then return false -- consider Eq/And/Or case
- isInductiveType n l
+ isInductiveType n
 
 /-- Same as isNotFunAux but caches the result. -/
 def isNotFun (e : Expr) : TranslateEnvT Bool := do
@@ -555,8 +553,7 @@ def isNotFun (e : Expr) : TranslateEnvT Bool := do
  | some b => return b
  | none =>
       let b ← isNotFunAux e
-      modify (fun env => { env with optEnv.memCache.isNotFunCache :=
-                                    env.optEnv.memCache.isNotFunCache.insert e b })
+      updateIsNotFunCache e b
       return b
 
 
