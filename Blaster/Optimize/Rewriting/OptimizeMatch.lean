@@ -131,19 +131,17 @@ deriving Repr
      - Return `NoMatch` when `lhs` cannot be unified with `rhs`.
 -/
 partial def isPatternMatch (lhs : Expr) (rhs : Expr) : TranslateEnvT MatchResult := do
+ if exprEq lhs rhs then return .UnifyMatch
+ else
   match lhs, rhs with
-  | Expr.lit l1, Expr.lit l2 =>
-        if exprEq lhs rhs then return .UnifyMatch
-        else if l1 == l2 then return .UnifyMatch else return .NoMatch
+  | Expr.lit l1, Expr.lit l2 => if l1 == l2 then return .UnifyMatch else return .NoMatch
 
   | Expr.fvar fv1, Expr.fvar fv2 =>
         -- NOTE: fvar in pattern match may correspond to polymorphic types
-        if exprEq lhs rhs then return .UnifyMatch
-        else if fv1 == fv2 then return .UnifyMatch else return .NoMatch
+        if fv1 == fv2 then return .UnifyMatch else return .NoMatch
 
   | Expr.const n1 _, Expr.const n2 _ =>
-      if exprEq lhs rhs then return .UnifyMatch
-      else if n1 == n2 then return .UnifyMatch
+      if n1 == n2 then return .UnifyMatch
       else if (← isCtorName n1) && !(← isCtorName n2) then return .PotentialMatch -- case when lhs is an expression/axiom/globale variable
       else return .NoMatch
 

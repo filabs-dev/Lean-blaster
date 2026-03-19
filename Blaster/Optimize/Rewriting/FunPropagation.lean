@@ -91,7 +91,7 @@ def normChoiceApplication?
       return mkAppN f margs
 
 /-- Apply the following propagation rules on any function application `fn e₁ ... eₙ`
-    only when fn := Expr.const n l ∧ n ≠ Blaster.dite' ∧ ¬ isNotFun fn ∧ propagate fn e₁ ... eₙ
+    only when fn := Expr.const n l ∧ n ≠ Blaster.dite' ∧ propagate fn e₁ ... eₙ
 
     - When ∃ i ∈ [1..n],
             `eᵢ := Blaster.dite' c (fun h : c => d₁) (fun h : ¬ c => d₂)` ∧
@@ -119,10 +119,14 @@ def normChoiceApplication?
         isCtorExpr fn ∨
         allExplicitParamsAreCtor fn e₁ ... eₙ (funPropagation := true) ∨
         (fn = `Eq` ∧ n = 3 ∧ (isBoolValue? e₂).isSome )
+
     NOTE: skipPropCheck is set to `true` only when it is known beforehand that `cf`
     is a recursive function for which `allExplicitParamsAreCtor cf cargs (funPropagation := true)`
     returns `true`.
+
     NOTE: reorderArgs is set to `true` only when funPropagation? is called before optimizeApp.
+
+    Assume that `fn` is a function (i.e., does not satisfy predicate isNotFun) or `fn` is a Ctor.
 -/
 def funPropagation? (cf : Expr) (cargs : Array Expr) (skipPropCheck := false) (reorderArgs := false) : TranslateEnvT (Option Expr) :=
  withLocalContext $ do
@@ -130,7 +134,7 @@ def funPropagation? (cf : Expr) (cargs : Array Expr) (skipPropCheck := false) (r
   | Expr.const n _ =>
       if skipPropCheck then loop 0 cargs
       else
-        if n == ``Blaster.dite' || (← isNotFun cf) then return none
+        if n == ``Blaster.dite' then return none
         if !(← propagate cf n cargs) then return none
         if reorderArgs
         then loop 0 (← reorderOperands cf cargs)

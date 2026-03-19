@@ -109,6 +109,11 @@ instance instBeqEnvExpr : BEq Expr where
     if exprEq x y then true
     else Expr.eqv x y
 
+instance instBeqEnvName : BEq Name where
+  beq x y :=
+    if nameEq x y then true
+    else Name.beq x y
+
 abbrev HypothesisMap := Std.HashMap Lean.Expr Lean.Expr
 abbrev RewriteCacheMap := Std.HashMap Lean.Expr Lean.Expr
 abbrev MatchEntryMap := Std.HashMap Lean.Expr MatchEntry -- with key corresponding to a match pattern
@@ -838,7 +843,7 @@ def isGlobalContext : TranslateEnvT Bool := do
 -/
 @[always_inline, inline]
 def updateOptimizeEnvCache (a : Expr) (b : Expr) (isGlobal : Bool) : TranslateEnvT Unit := do
-  -- trace[Optimize.cacheExpr] "cacheExpr {← ppExpr a} ===> {← ppExpr b}"
+  trace[Optimize.cacheExpr] "cacheExpr {← ppExpr a} ===> {← ppExpr b}"
   if isGlobal
   then updateGlobalRewriteCache a b
   else updateLocalRewriteCache a b
@@ -1375,17 +1380,17 @@ def isInstanceClass (f : Name) : TranslateEnvT Bool := do
 -/
 @[always_inline, inline]
 def isRecursiveFun (f : Name) : TranslateEnvT Bool := do
-  match (← get).optEnv.memCache.isRecFunCache.get? f with
-  | some b => return b
-  | none =>
-    if (← (isTheorem f) <||> (isInstanceClass f))
-    then
-      updateIsRecFunCache f false
-      return false
-    else
-     let b ← isRecursiveDefinition f
-     updateIsRecFunCache f b
-     return b
+  match (← getConstEnvInfo f) with
+  | .defnInfo _ =>
+      if ← isInstanceClass f then return false
+      else
+        match (← get).optEnv.memCache.isRecFunCache.get? f with
+        | some b => return b
+        | none =>
+            let b ← isRecursiveDefinition f
+            updateIsRecFunCache f b
+            return b
+  | _ => return false
 
 /-- Return the body in a sequence of forall / lambda. -/
 def getForallLambdaBody (e : Expr) : Expr :=
@@ -1464,9 +1469,9 @@ def isMatcher? (f : Expr) : TranslateEnvT (Option MatchInfo) := do
 
 /-- Return `true` if `n` is a function tagged with the `partial` keyword. -/
 private def isPartialDefAux (n : Name) : TranslateEnvT Bool := do
-  if (← isRecursiveFun n <||> isInstanceClass n)
-  then return false
-  else return ((← getEnv).find? (Compiler.mkUnsafeRecName n)).isSome
+  match ← getConstEnvInfo n with
+  | .opaqueInfo _ => return ((← getEnv).find? (Compiler.mkUnsafeRecName n)).isSome
+  | _ => return false
 
 /-- Determine if `n` corresponds to a partial definition and cache result. -/
 @[always_inline, inline]
@@ -1508,8 +1513,16 @@ def isClassConstraintExpr (e : Expr) : TranslateEnvT Bool := do
 
 
 /-- Return `true` if `f` corresponds to an inductive type. -/
+@[always_inline, inline]
 def isInductiveType (f : Name) : TranslateEnvT Bool := return (← getConstEnvInfo f).isInductive
 
+/-- Return `true` if `f` corresponds to an axiom/opaque definition. -/
+@[always_inline, inline]
+def isAxiomOrOpaque (f : Name) : TranslateEnvT Bool := do
+  match (← getConstEnvInfo f) with
+  | ConstantInfo.axiomInfo _
+  | ConstantInfo.opaqueInfo _ => return true
+  | _ => return false
 
 /-- Return `true` if `e` corresponds to an inductive type or is an abbreviation to an inductive type. -/
 @[always_inline, inline]
@@ -1640,14 +1653,15 @@ def isPropEnv (e : Expr) : TranslateEnvT Bool := do
 
 /-- Return `true` is `t` is a potential resolvable type -/
 def isResolvableType (t : Expr) : TranslateEnvT Bool := do
-  match t.getAppFn' with
+  match t with
    | Expr.const n _ =>
-        if (← isClassConstraint n) then return false
-        let cinfo ← getConstEnvInfo n
-        if cinfo.isInductive then return false
-        let t ← if cinfo.type.hasMVar then instantiateMVars cinfo.type else pure cinfo.type
-        match t with
-        | Expr.sort u => return !u.isAlwaysZero
+        match ← getConstEnvInfo n with
+        | cinfo@ (.defnInfo _) =>
+             if (← isClassConstraint n) then return false
+             let t ← if cinfo.type.hasMVar then instantiateMVars cinfo.type else pure cinfo.type
+             match t with
+             | Expr.sort u => return !u.isAlwaysZero
+             | _ => return false
         | _ => return false
    | _ => return false
 
@@ -1724,14 +1738,16 @@ partial def isGenericParam (e : Expr) : TranslateEnvT Bool := do
  | Expr.sort .. => return true
  | Expr.mdata _ e  => isGenericParam e
  | Expr.const n _ =>
-     -- resolve type abbreviation (if any)
-     let t ← resolveTypeAbbrev e
-     if !(exprEq t e) then isGenericParam t
-     else
-       if (← isInstanceClass n) then return false
-       else if (← isClassConstraint n) then return false
-       else if let ConstantInfo.inductInfo _ ← getConstEnvInfo n then return false
-       else isGenericParam (← inferTypeEnv e)
+     match (← getConstEnvInfo n) with
+     | .defnInfo _ =>
+          if (← isInstanceClass n <||> isClassConstraint n) then return false
+          -- resolve type abbreviation (if any)
+          let t ← resolveTypeAbbrev e
+          if !(exprEq t e) then isGenericParam t
+          else return false
+     | .opaqueInfo _
+     | .axiomInfo _ => isGenericParam (← inferTypeEnv e)
+     | _ => return false
  | Expr.fvar _ => isGenericParam (← inferTypeEnv e)
  | Expr.app _ arg => isGenericParam arg
  | Expr.bvar _ => throwEnvError "isGenericParam: unexpected bound variable {reprStr e}"
@@ -1920,24 +1936,6 @@ def hasRecFunInst? (instApp : Expr) : TranslateEnvT (Option Expr) := do
      | none => throwEnvError "hasRecFunInst: expecting entry for {reprStr fbody} in recFunMap"
      | res => return res
   | none => return none
-
-
-/-- Returns all axioms only defined in current module. -/
-def findLocalAxioms : TranslateEnvT (List Expr) := do
- let env ← getEnv
- (Environment.constants env).toList.filterMapM
-    (λ c : Name × ConstantInfo => do
-      if !Environment.isImportedConst env c.1
-      then
-        match c.2 with
-        | .axiomInfo info =>
-            if ← isTheorem c.1 then return none
-            if ← isPropEnv (info.type) then
-              return some info.type
-            else return none
-        | _ => return none
-      else return none
-    )
 
 initialize
   registerTraceClass `Optimize.cacheExpr

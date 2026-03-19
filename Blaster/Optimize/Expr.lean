@@ -16,6 +16,15 @@ namespace Blaster.Optimize
 def exprEq (op1 : Expr) (op2 : Expr) : Bool := op1 == op2
 
 
+/-- Return `true` if `n1` and `n2` are physically equivalent, i.e., points to same memory address.
+-/
+@[inline] private unsafe def nameEqUnsafe (n1 : Name) (n2 : Name) : Bool := ptrEq n1 n2
+
+/-- Safe implementation of physically equivalence for Name.
+-/
+@[implemented_by nameEqUnsafe]
+def nameEq (n1 : Name) (n2 : Name) : Bool := n1 == n2
+
 @[always_inline, inline]
 def instantiate1' (e : Expr) (subst : Expr) : Expr :=
   if e.hasLooseBVars then e.instantiate1 subst else e
@@ -578,5 +587,23 @@ def isQuantifiedFun (e : Expr) : MetaM Bool :=
 def removeOutParam : Expr → Expr
  | Expr.app (Expr.const ``outParam _) e => e
  | e => e
+
+
+/-- Returns all axioms only defined in current module. -/
+def findLocalAxioms : MetaM (List Expr) := do
+ let env ← getEnv
+ (Environment.constants env).toList.filterMapM
+    (λ c : Name × ConstantInfo => do
+      if !Environment.isImportedConst env c.1
+      then
+        match c.2 with
+        | .axiomInfo info =>
+            if wasOriginallyTheorem env c.1 then return none
+            if ← isProp (info.type) then
+              return some info.type
+            else return none
+        | _ => return none
+      else return none
+    )
 
 end Blaster.Optimize

@@ -16,7 +16,7 @@ def funNameToSmtSymbol (funName : Name) : SmtSymbol :=
 
 
 /-- list of Lean operators expected to be fully applied at translation phase. -/
-def fullyAppliedConst : NameHashSet :=
+def fullyAppliedConst : Std.HashSet Name :=
   List.foldr (fun c s => s.insert c) Std.HashSet.emptyWithCapacity
   [ ``And,
     ``Or,
@@ -1132,11 +1132,7 @@ def translateApp
 
     isOpaqueAxiomOrUndeclFun (f : Expr) (n : Name) (args : Array Expr) : TranslateEnvT Bool := do
       match ← getFunBody f with
-      | none =>
-         match (← getConstEnvInfo n) with
-         | ConstantInfo.axiomInfo _
-         | ConstantInfo.opaqueInfo _ => return true
-         | _ => return false
+      | none => isAxiomOrOpaque n
 
       | some fbody => isUndefinedClassFunApp (Expr.beta fbody args)
 

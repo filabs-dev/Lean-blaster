@@ -71,9 +71,8 @@ def optimizeAppAux (f : Expr) (args: Array Expr) : TranslateEnvT Expr := do
   if let some e ← optimizeDecide? f args then return e
   if let some e ← optimizeRelational? f args then return e
   if let some e ← optimizeString? f args then return e
-  let appExpr := mkAppN f args
-  if (← isResolvableType appExpr) then return (← resolveTypeAbbrev appExpr)
-  return appExpr
+  return mkAppN f args
+
 
 /-- Perform the following:
      - apply normalization and simplification rules on the given application expression
@@ -114,18 +113,16 @@ def optimizeApp
 /-- Given application `f x₁ ... xₙ`,
      - When `isFunITE f` (i.e., f is a Blaster.dite' that return a function)
          - return none
-     - when `isNotfun f`
-         - return none
      - when `t₁ → ... → tₘ ← inferType f ∧ n < m`:
         - when ∀ i ∈ [1..n], ¬ isExplicit tᵢ:
            - return none
         - otherwise:
            - return `etaExpand (mkAppN f args)`
      - otherwise `none`
+    Assume that `f` does not satisfy `isNotFun` predicate
 -/
 def normPartialFun? (f : Expr) (args : Array Expr) : TranslateEnvT (Option Expr) := withLocalContext $ do
  if isFunITE f then return none
- if (← isNotFun f) then return none
  let pInfo ← getFunEnvInfo f
  if pInfo.paramsInfo.size <= args.size then return none
  let nbImplicits := pInfo.paramsInfo.foldl (fun acc p => if !p.isExplicit then acc + 1 else acc) 0

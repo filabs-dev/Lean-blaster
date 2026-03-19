@@ -52,6 +52,7 @@ inductive OptimizeStack where
                            (startArgIdx : Nat) (stopIdx : Nat) (pInfo : FunEnvInfo)
  | AppOptimizeExplicitArgs (f : Expr) (args : Array Expr) (idx : Nat)
                            (stopIdx : Nat) (pInfo : FunEnvInfo) (mInfo : Option MatchInfo)
+ | NonFunOptimizeArgs (f : Expr) (args : Array Expr) (idx : Nat) (stopIdx : Nat)
  | DiteChoiceWaitForCond (f : Expr) (args : Array Expr) (pInfo : FunEnvInfo) (startArgIdx : Nat)
  | MatchChoiceOptimizeDiscrs (f : Expr) (args : Array Expr) (pInfo : FunEnvInfo)
                              (startArgIdx : Nat) (idx : Nat) (mInfo : MatchInfo)
@@ -172,22 +173,26 @@ def stackContinuity (stack : List OptimizeStack) (optExpr : Expr) (skipCache := 
        else
          let (rf, extraArgs) := getAppFnWithArgs optExpr
          let args := extraArgs ++ args
-         let pInfo ← withLocalContext $ do getFunEnvInfo rf
-         -- apply optimization on match generic instance (if necessary)
-         match (← hasUnOptMatchInfo? rf) with
-         | none =>
-            -- continuity with optimization on implicit arguments
-            return Sum.inl (.AppOptimizeImplicitArgs rf args extraArgs.size extraArgs.size args.size pInfo :: xs)
-         | some (mInfo, instApp) =>
-            -- continuity with optimizing match generic instance
-            -- NOTE: instApp is expected to be a lambda term
-            -- NOTE: we here only want to optimize the lambda params type, which mainly
-            -- correspond to the match lhs.
-            match instApp with
-            | Expr.lam n t b bi =>
-                let mWait := .OptimizeMatchInfoWaitForInst rf args extraArgs.size pInfo mInfo :: xs
-                return Sum.inl (.InitOptimizeExpr t :: .MatchRhsLambdaWaitForType n bi b :: mWait)
-            | _ => throwEnvError "stackContinuity: lambda expected for match instance but got {reprStr instApp}"
+         let is_match ← isMatchExpr rf
+         if (← isNotFun rf <&&> pure !is_match) then
+            return Sum.inl (.NonFunOptimizeArgs rf args extraArgs.size args.size :: xs)
+         else
+           let pInfo ← withLocalContext $ do getFunEnvInfo rf
+           -- apply optimization on match generic instance (if necessary)
+           match (← hasUnOptMatchInfo? rf) with
+           | none =>
+              -- continuity with optimization on implicit arguments
+              return Sum.inl (.AppOptimizeImplicitArgs rf args extraArgs.size extraArgs.size args.size pInfo :: xs)
+           | some (mInfo, instApp) =>
+              -- continuity with optimizing match generic instance
+              -- NOTE: instApp is expected to be a lambda term
+              -- NOTE: we here only want to optimize the lambda params type, which mainly
+              -- correspond to the match lhs.
+              match instApp with
+              | Expr.lam n t b bi =>
+                    let mWait := .OptimizeMatchInfoWaitForInst rf args extraArgs.size pInfo mInfo :: xs
+                    return Sum.inl (.InitOptimizeExpr t :: .MatchRhsLambdaWaitForType n bi b :: mWait)
+              | _ => throwEnvError "stackContinuity: lambda expected for match instance but got {reprStr instApp}"
 
 
   | .OptimizeMatchInfoWaitForInst f args startArgIdx pInfo mInfo :: xs =>
@@ -202,6 +207,10 @@ def stackContinuity (stack : List OptimizeStack) (optExpr : Expr) (skipCache := 
          return Sum.inl (.AppOptimizeImplicitArgs f args startArgIdx startArgIdx args.size pInfo :: xs)
        else throwEnvError "stackContinuity: name expression for match application but got {reprStr f} !!!"
 
+  | .NonFunOptimizeArgs f args idx stopIdx:: xs =>
+       -- optExpr corresponds to the optimized non-fun argument referenced by idx.
+       -- continuity with optimizing the next implicit argument.
+       return Sum.inl (.NonFunOptimizeArgs f (args.set! idx optExpr) (idx + 1) stopIdx :: xs)
 
   | .AppOptimizeImplicitArgs f args idx startArgIdx stopIdx pInfo :: xs =>
        -- optExpr corresponds to the optimized implicit argument referenced by idx.

@@ -66,14 +66,17 @@ partial def normLevel (l : Level) : TranslateEnvT Level := do
      - When `n := Decidable.decide`
          - return `λ (p : Prop) [h : Decidable p] => Blaster.decide' p`
 
+     - When `isCtorName n`
+         - return `mkExpr e`
+
      - When `¬ (← isInFunApp):
-         - When `¬ hasImplicitArgs e`:
+         - When `¬ isNotFun e ∧ ¬ hasImplicitArgs e`:
              - When `isRecursiveFun n` (i.e., a recursive function passed as argument):
-                 - return `(← normOpaqueAndRecFun e #[] optimizer)`
+                 - return `(← normOpaqueAndRecFun e #[] )`
              - When `(← getFunBody e).isSome ∧ ¬ isRecursiveFun n ∧ ¬ isNotFoldable e`:
                  - return `optimizer (← getFunBody e)`
 
-     - When `(← isInFunApp) ∧ ¬ isNotFoldable e ∧ ¬ hasImplicitArgs e ∧ (← getFunBody e).isSome`:
+     - When `(← isInFunApp) ∧ ¬ isNotFun e ∧ ¬ isNotFoldable e ∧ ¬ hasImplicitArgs e ∧ (← getFunBody e).isSome`:
           - return `← getFunBody e`
 
      - Otherwise:
@@ -93,6 +96,7 @@ def normConst (e : Expr) (stack : List OptimizeStack) : TranslateEnvT OptimizeCo
            if (← isUnsafeDef n) then throwEnvError "normConst: unsafe definition not supported {n} !!!"
            if let some r ← isToNormOpaqueFun n then return r
            let e' ← normConstLevel n l
+           if (← isCtorName n) then return ← stackContinuity stack (← mkExpr e')
            if let some r ← isHOF n e' then return r
            if (← isResolvableType e')
            then stackContinuity stack (← mkExpr (← resolveTypeAbbrev e'))
@@ -187,14 +191,14 @@ def normConst (e : Expr) (stack : List OptimizeStack) : TranslateEnvT OptimizeCo
 
     @[always_inline, inline]
     isHOF (f : Name) (e : Expr) : TranslateEnvT (Option OptimizeContinuity) := do
+      if (← isNotFun e) then return none
+      if (← hasImplicitArgs e) then return none
       if (← isInFunApp) then
-        if (← hasImplicitArgs e) then return none
         if (← isNotFoldable e #[]) then return none
         if let some fbody ← getFunBody e then
           stackContinuity stack (skipCache := true) fbody -- don't catch
         else return none
       else
-        if (← hasImplicitArgs e) then return none
         if (← isRecursiveFun f) then
           return (some $ Sum.inl $ .InitOpaqueRecExpr e #[] :: stack)
         if (← isNotFoldable e #[]) then return none
@@ -202,5 +206,47 @@ def normConst (e : Expr) (stack : List OptimizeStack) : TranslateEnvT OptimizeCo
         if let some fbody ← getFunBody e then
           return (some $ Sum.inl $ .InitOptimizeExpr fbody :: stack)
         else return none
+
+/-- Given a ctor application `C x₁ ... xₙ`,
+     - When numParams(C) + numFields(C) ≤ n (i.e., fully applied Ctor)
+          - return none
+     - Otherwise:
+         - When numParams(C) == n (i.e., only implicit arguments provided)
+            - return none
+         - Otherwise:
+             - return `etaExpand (mkAppN f args)`
+-/
+def normPartialCtorApp? (f : Expr) (args : Array Expr) : TranslateEnvT (Option Expr) := do
+  let Expr.const n _ := f | return none
+  let ConstantInfo.ctorInfo info ← getConstEnvInfo n | return none
+  if info.numParams + info.numFields ≤ args.size then return none
+  if info.numParams == args.size then return none -- only implicit arguments provided
+  etaExpand (mkAppN f args)
+
+/-- Given a ctor application `C x₁ ... xₙ`,
+      - try to normalize partially applied Ctor and add result on continuation stack
+      - try to push ctor application within ite/match via funPropagation rule and add result on continuation stack
+      - try to apply ctor normalization
+         - When restart flag is set:
+             - add optimized application on continuation stack
+         - Otherwise:
+             - proceed with stack continuity
+-/
+def optimizeConstApp (f : Expr) (args : Array Expr) (stack : List OptimizeStack) : TranslateEnvT OptimizeContinuity :=
+  withLocalContext $ do
+    if let some r ← normPartialCtorApp? f args then return Sum.inl (.InitOptimizeExpr r :: stack)
+    if let some r ← funPropagation? f args then return Sum.inl (.InitOptimizeExpr r :: stack)
+    let e ← applyConstAppRules f args
+    if ← isRestart then
+      resetRestart
+      return Sum.inl (.InitOptimizeExpr e :: stack)
+    else stackContinuity stack (← mkExpr e)
+
+  where
+    applyConstAppRules (f : Expr) (args : Array Expr) : TranslateEnvT Expr := do
+      match f with
+      | Expr.const ``Int.negSucc _ => optimizeIntNegSucc f args
+      | Expr.const ``String.mk _ => normStringValue f args
+      | _ => return mkAppN f args
 
 end Blaster.Optimize

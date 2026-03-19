@@ -437,7 +437,6 @@ def optimizeInt? (f : Expr) (args : Array Expr) : TranslateEnvT (Option Expr) :=
   | ``Int.add => optimizeIntAdd f args
   | ``Int.mul => optimizeIntMul f args
   | ``Int.neg => optimizeIntNeg f args
-  | ``Int.negSucc => optimizeIntNegSucc f args
   | ``Int.toNat => optimizeIntToNat f args
   | ``Int.ediv => optimizeIntEDiv f args
   | ``Int.emod => optimizeIntEMod f args

@@ -536,16 +536,23 @@ def isUndefinedClassFunApp (e : Expr) : TranslateEnvT Bool := do
      - `n` is a class instance; or
      - `n` is a match expression; or
      - `n` is a class constraint; or
-     - `n` is an inductive datatype ∧ n ∉ opaqueFuns;
+     - `n` is an opaque/axiom that does not have a function type; or
+     - `n` is an inductive datatype ∧ n ∉ opaqueFuns; or
+     - `n` is a theorem; or
+     - `n` is a ctor; or
 -/
 def isNotFunAux (e : Expr) : TranslateEnvT Bool := do
  let Expr.const n _ := e | return false
  if n == ``namedPattern then return true
- if (← isInstanceClass n) then return true
- if (← isMatchExpr e) then return true
- if (← isClassConstraint n) then return true
  if opaqueFuns.contains n then return false -- consider Eq/And/Or case
- isInductiveType n
+ match (← getConstEnvInfo n) with
+ | .defnInfo _ =>
+        if (← isInstanceClass n) then return true
+        if (← isMatchExpr e) then return true
+        isClassConstraint n
+ | .opaqueInfo _
+ | .axiomInfo _ => return (← inferTypeEnv e).isForall
+ | _ => return true
 
 /-- Same as isNotFunAux but caches the result. -/
 def isNotFun (e : Expr) : TranslateEnvT Bool := do
@@ -558,13 +565,10 @@ def isNotFun (e : Expr) : TranslateEnvT Bool := do
 
 
 /-- Return `true` only when `e := Expr.const n l` and one of the following condition is satisfied:
-     - `n` is not tagged as an opaque definition when flag `opaqueCheck` is set to true;
-     - `n` is not a recursive function when flag `recFunCheck` is set to `true`;
-     - `n` is a class instance;
-     - `n` is an inductive datatype;
-     - `n := namedPattern`;
-     - `n` is not a match expression; or
-     - `n` is not a class constraint.
+     - `n` is not tagged as an opaque definition;
+     - `n` is not a recursive function;
+     - `n` is not an axiom/opaque definition;
+    Assumes that `e` does not satisfy predicate isNotFun
 -/
 def isNotFoldable
   (e : Expr) (args : Array Expr) : TranslateEnvT Bool := do
@@ -572,8 +576,7 @@ def isNotFoldable
   | Expr.const n _ =>
       if opaqueFuns.contains n then return true
       else if (← (pure (args.size != 0)) <&&> (isOpaqueRelational n args)) then return true
-      else if (← isRecursiveFun n) then return true
-      else isNotFun e
+      else isRecursiveFun n <||> isAxiomOrOpaque n
   | _ => return false
 
 
@@ -622,7 +625,9 @@ partial def unfoldOpaqueFunDef (f : Expr) (args : Array Expr) : TranslateEnvT (O
   where
     isFoldable (f : Expr) (args : Array Expr) : TranslateEnvT Bool := do
       match f with
-      | Expr.const .. => return !(← isNotFoldable f args)
+      | Expr.const .. =>
+           if ← isNotFun f then return false
+           else return !(← isNotFoldable f args)
       | Expr.lam ..
       | Expr.proj .. => return true
       | _ => return false

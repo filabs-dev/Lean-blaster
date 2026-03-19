@@ -11,7 +11,6 @@ open Lean Elab Command Term Meta Blaster.Options
 
 namespace Blaster.Optimize
 
-
 -- TODO: update formalization with inference rule style notation.
 partial def optimizeExprAux (stack : List OptimizeStack) : TranslateEnvT Expr := do
   match stack with
@@ -86,6 +85,13 @@ partial def optimizeExprAux (stack : List OptimizeStack) : TranslateEnvT Expr :=
         match (← normOpaqueAndRecFun s xs) with
         | Sum.inr e => return e
         | Sum.inl stack' => optimizeExprAux stack'
+
+  | .NonFunOptimizeArgs f args idx stopIdx :: xs =>
+        if idx ≥ stopIdx then
+          match (← finalizeNonFunApp f args xs) with
+          | Sum.inr e' => return e'
+          | Sum.inl stack' => optimizeExprAux stack'
+        else optimizeExprAux (.InitOptimizeExpr args[idx]! :: stack)
 
   | .AppOptimizeImplicitArgs f args idx startIdx stopIdx pInfo :: xs =>
        if idx ≥ stopIdx then
@@ -179,6 +185,12 @@ partial def optimizeExprAux (stack : List OptimizeStack) : TranslateEnvT Expr :=
   | _ => throwEnvError "optimizeExprAux: unexpected optimize stack continuity {reprStr stack} !!!"
 
   where
+
+    @[always_inline, inline]
+    finalizeNonFunApp (f : Expr) (args : Array Expr) (stack : List OptimizeStack) : TranslateEnvT OptimizeContinuity := do
+      if ← isCtorExpr f
+      then optimizeConstApp f args stack
+      else stackContinuity stack (← mkExpr $ mkAppN f args)
 
     @[always_inline, inline]
     resolveMVarsArgs (args : Array Expr) : TranslateEnvT (Array Expr) :=
