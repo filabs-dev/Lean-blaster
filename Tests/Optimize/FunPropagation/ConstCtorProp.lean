@@ -685,29 +685,23 @@ def beqColorDegree : Color → Color → (Nat → Bool)
 --   let op := if c then [] else .transparent :: [];
 --   toColorTwo n :: op = xs ===>
 -- ∀ (α : Type) (n : Option α) (xs : List Color) (c : Prop),
---   xs = Blaster.dite' c
---       (fun _ =>
---          toColorTwo.match_1 (fun (_ : Option α) => List Color) n
---          (fun (_ : Unit) => [.black])
---          (fun (_ : α) => [.blue .transparent] ) )
---       (fun _ =>
---          toColorTwo.match_1 (fun (_ : Option α) => List Color) n
---          (fun (_ : Unit) => [.black, .transparent])
---          (fun (_ : α) => [.blue .transparent, .transparent]) )
+-- xs =
+--   toColorTwo.match_1 (fun (_ : Option α) => List Color) n
+--   ( fun (_ : Unit) =>
+--     Blaster.dite' c (fun _ => [Color.black]) (fun _ => [Color.black, Color.transparent]) )
+--   ( fun _ =>
+--     Blaster.dite' c (fun _ => [Color.transparent.blue]) (fun _ => [Color.transparent.blue, Color.transparent]) )
 -- NOTE: Test case to ensure that generic type are also properly handled
 #testOptimize [ "MatchOverCtor_5" ] (norm-result: 1)
   ∀ (α : Type) (n : Option α) (xs : List Color) (c : Prop), [Decidable c] →
     let op := if c then [] else .transparent :: [];
     toColorTwo n :: op = xs ===>
   ∀ (α : Type) (n : Option α) (xs : List Color) (c : Prop),
-    xs =  Blaster.dite' c
-          (fun _ =>
-             toColorTwo.match_1 (fun (_ : Option α) => List Color) n
-             (fun (_ : Unit) => [.black])
-             (fun (_ : α) => [.blue .transparent] ) )
-          (fun _ =>
-             toColorTwo.match_1 (fun (_ : Option α) => List Color) n
-             (fun (_ : Unit) => [.black, .transparent])
-             (fun (_ : α) => [.blue .transparent, .transparent]) )
+    xs =
+      toColorTwo.match_1 (fun (_ : Option α) => List Color) n
+      ( fun (_ : Unit) =>
+        Blaster.dite' c (fun _ => [Color.black]) (fun _ => [Color.black, Color.transparent]) )
+      ( fun _ =>
+        Blaster.dite' c (fun _ => [Color.transparent.blue]) (fun _ => [Color.transparent.blue, Color.transparent]) )
 
 end Tests.ConstCtorProp
