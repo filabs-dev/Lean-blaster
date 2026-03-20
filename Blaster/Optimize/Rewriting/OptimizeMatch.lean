@@ -361,13 +361,12 @@ def constMatchPropagation?
 
     @[always_inline, inline]
     isMatchArg (idx : Nat) : TranslateEnvT (Option Expr) := do
-      let (f, args) := getAppFnWithArgs cargs[idx]!
-      if let some argInfo ← isMatcher? f then
+      if let some argInfo ← isMatcher? cargs[idx]!.getAppFn then
         -- NOTE: we also need to cater for function as return type,
         -- i.e., match expression returns a function. Hence, extra arguments are now applied to pulled match.
         let margs := cargs.take mInfo.arity
         let extra_args := cargs.extract mInfo.arity cargs.size
-        let mut pargs := args
+        let mut pargs := cargs[idx]!.getAppArgs
         for i in [argInfo.getFirstAltPos : argInfo.arity] do
           pargs ← pargs.modifyM i (pushMatchInLambda cm margs idx)
         -- NOTE: we also need to set the return type for pulled over match

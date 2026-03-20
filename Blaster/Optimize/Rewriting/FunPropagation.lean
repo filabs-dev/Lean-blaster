@@ -175,6 +175,7 @@ def funPropagation? (cf : Expr) (cargs : Array Expr) (skipPropCheck := false) (r
              mkLambdaFVars #[x] (mkAppN f (args.set! idxField (mkApp ite_e x)))
 
     /-- Implements dite over ctor rule -/
+    @[always_inline, inline]
     diteCstProp? (f : Expr) (args : Array Expr) (idxArg : Nat) : TranslateEnvT (Option Expr) := do
       -- NOTE: can't be an applied dite' function (e.g., applied to more than 4 arguments)
       if let some (_psort, pcond, e1, e2) := dite'? args[idxArg]! then
@@ -197,25 +198,27 @@ def funPropagation? (cf : Expr) (cargs : Array Expr) (skipPropCheck := false) (r
         applyOnLambdaBoundedBody rhs (max 1 nbParams) (fun body => return mkAppN f (args.set! idxField body))
 
     /-- Implements match over ctor rule -/
+    @[always_inline, inline]
     matchCstProp? (f : Expr) (args : Array Expr) (idxArg : Nat) : TranslateEnvT (Option Expr) := do
-      let (pf, pargs) := getAppFnWithArgs args[idxArg]!
-      let some argInfo ← isMatcher? pf | return none
-      -- NOTE: can't be an applied match (e.g., applied to more argInfo.mInfo.arity arguments)
-      if pargs.size > argInfo.arity then return none
-      let idxType := argInfo.getFirstDiscrPos - 1
-      let pInfo ← getFunEnvInfo f
-      -- NOTE: We here prefer to instantiate the generic type kept in FunEnvInfo instead
-      -- of calling inferTypeEnv as the latter is costly.
-      -- NOTE: FunEnvInfo has already been added in the cache at this stage.
-      let retType := inferAppType pInfo.type args
-      let alts ← getMatchAlts pargs argInfo
-      let mut pargs := pargs
-      for i in [argInfo.getFirstAltPos : argInfo.arity] do
-        let altIdx := i - argInfo.getFirstAltPos
-        let lhs ← forallTelescope alts[altIdx]! fun _ b => pure b.getAppArgs
-        pargs ← pargs.modifyM i (updateRhsWithFun f args idxArg lhs)
-      -- NOTE: we also need to set the return type for pulled over match to meet the function's return type
-      pargs ← pargs.modifyM idxType (updateMatchReturnType retType)
-      return (mkAppN argInfo.nameExpr pargs)
+      if let some argInfo ← isMatcher? args[idxArg]!.getAppFn then
+        -- NOTE: can't be an applied match (e.g., applied to more argInfo.mInfo.arity arguments)
+        let pargs := args[idxArg]!.getAppArgs
+        if pargs.size > argInfo.arity then return none
+        else
+          let idxType := argInfo.getFirstDiscrPos - 1
+          let pInfo ← getFunEnvInfo f
+          -- NOTE: We here prefer to instantiate the generic type kept in FunEnvInfo instead
+          -- of calling inferTypeEnv as the latter is costly.
+          -- NOTE: FunEnvInfo has already been added in the cache at this stage.
+          let retType := inferAppType pInfo.type args
+          let alts ← getMatchAlts pargs argInfo
+          -- NOTE: we also need to set the return type for pulled over match to meet the function's return type
+          let mut pargs ← pargs.modifyM idxType (updateMatchReturnType retType)
+          for i in [argInfo.getFirstAltPos : argInfo.arity] do
+            let altIdx := i - argInfo.getFirstAltPos
+            let lhs ← forallTelescope alts[altIdx]! fun _ b => pure b.getAppArgs
+            pargs ← pargs.modifyM i (updateRhsWithFun f args idxArg lhs)
+          return (mkAppN argInfo.nameExpr pargs)
+      else return none
 
 end Blaster.Optimize

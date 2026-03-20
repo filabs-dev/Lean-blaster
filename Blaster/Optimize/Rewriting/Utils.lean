@@ -513,11 +513,19 @@ def isFunType (t : Expr) : TranslateEnvT Bool := do
 /-- Same as getFunBodyAux? but cache result -/
 @[always_inline, inline]
 def getFunBody (f : Expr) : TranslateEnvT (Option Expr) := do
-  match (← get).optEnv.memCache.getFunBodyCache.get? f with
-  | some m => return m
-  | none =>
+  let useCache := !f.hasMVar
+  if useCache then
+    match (← get).optEnv.memCache.getFunBodyCache.get? f with
+    | some m => return m
+    | none => findBodyAndCache f useCache
+  else findBodyAndCache f useCache
+
+  where
+    @[always_inline, inline]
+    findBodyAndCache (f : Expr) (useCache : Bool) : TranslateEnvT (Option Expr) := do
        let body ← getFunBodyAux? f
-       updateFunBodyCache f body
+       unless !useCache do
+         updateFunBodyCache f body
        return body
 
 
@@ -600,7 +608,7 @@ def getUnfoldFunDef? (f: Expr) (args: Array Expr) : TranslateEnvT (Option BetaLa
       -- check if reduced application is an instance class function
       let f' := reduced.getAppFn'
       if Expr.isProj f' then
-        match ← getFunBodyAux? f' with -- skip cache due to potential mvar
+        match ← getFunBody f' with
         | some fbody' =>
            let betaRes' ← betaLambdaEnv fbody' reduced.getAppArgs
            return some { betaRes' with prevMVarIdDecls := betaRes.prevMVarIdDecls ++ betaRes'.prevMVarIdDecls}
