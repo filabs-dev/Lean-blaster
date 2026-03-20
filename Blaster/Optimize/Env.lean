@@ -68,11 +68,6 @@ structure OptimizeOptions where
   -/
   inFunApp : Bool := false
 
-  /-- When flag is set to `true` the rewriting cache is not updated with any rewriting optimization
-      Only Hashconsing is applied for maximum sharing.
-  -/
-  skipRewriteCache : Bool := false
-
   /-- Keep track of the analysis Step reached for bmc and k-induction. -/
   mcDepth : Nat
 
@@ -81,7 +76,7 @@ structure OptimizeOptions where
 
 
 instance : Inhabited OptimizeOptions where
-  default := { normalizeFunCall := true, inFunApp := false, skipRewriteCache := false, mcDepth := 0, solverOptions := default }
+  default := { normalizeFunCall := true, inFunApp := false, mcDepth := 0, solverOptions := default }
 
 inductive MatchEntry where
   /-- instanitated alternative arguments for current match pattern when discriminator matches pattern -/
@@ -641,29 +636,6 @@ def setInFunApp (b : Bool) : TranslateEnvT Unit := do
 @[always_inline, inline]
 def isInFunApp : TranslateEnvT Bool :=
   return (← get).optEnv.options.inFunApp
-
-/-- set optimize option `skipRewriteCache` to `b`. -/
-@[always_inline, inline]
-def setSkipRewriteCache (b : Bool) : TranslateEnvT Unit := do
-  modify (fun env => { env with optEnv.options.skipRewriteCache := b})
-
-/-- Return `true` if optimize option `skipRewriteCache` is set to `true`. -/
-@[always_inline, inline]
-def isSkipRewriteCache : TranslateEnvT Bool :=
-  return (← get).optEnv.options.skipRewriteCache
-
-/-- Determine the resetCacheFlag, by performing the following:
-     - When isSkipRewriteCache (i.e., skip flag already set)
-        - return `false`
-     - Otherwise:
-        - set skipRewriteCache flag to `true`
-        - return `true`
--/
-def getResetCacheFlag : TranslateEnvT Bool := do
-  if ← isSkipRewriteCache then return false
-  else
-    setSkipRewriteCache true
-    return true
 
 @[always_inline, inline]
 def getMatchContext : TranslateEnvT MatchContextMap := do

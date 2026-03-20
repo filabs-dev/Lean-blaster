@@ -665,8 +665,7 @@ def optimizeMatch
    match r with
    | Sum.inl e => return (← stackContinuity xs e)
    | Sum.inr betaRes =>
-        let resetCacheFlag ← getResetCacheFlag
-        return Sum.inl (.InitOptimizeExpr betaRes.betaReduced resetCacheFlag betaRes.prevMVarIdDecls :: xs)
+        return Sum.inl (.InitOptimizeExpr betaRes.betaReduced betaRes.prevMVarIdDecls :: xs)
  -- check for match equivalence afterwards
  let (f', args') ← structEqMatch f args mInfo
  let some mInfo' ← isMatcher? f' |

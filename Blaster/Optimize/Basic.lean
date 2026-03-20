@@ -14,8 +14,8 @@ namespace Blaster.Optimize
 -- TODO: update formalization with inference rule style notation.
 partial def optimizeExprAux (stack : List OptimizeStack) : TranslateEnvT Expr := do
   match stack with
-  | .InitOptimizeExpr e resetCacheFlag mvarDecls :: xs =>
-      match (← isInOptimizeEnvCache e xs resetCacheFlag mvarDecls) with
+  | .InitOptimizeExpr e mvarDecls :: xs =>
+      match (← isInOptimizeEnvCache e xs mvarDecls) with
       | Sum.inl i_stack =>
           -- trace[Optimize.expr] "optimizing {← ppExpr e}"
           match e with
@@ -52,9 +52,8 @@ partial def optimizeExprAux (stack : List OptimizeStack) : TranslateEnvT Expr :=
              -- check if f is a lambda term
              if f.isLambda then
                -- perform beta reduction and apply optimization
-               let resetCacheFlag ← getResetCacheFlag
                let betaRes ← withLocalContext $ do betaLambdaEnv f ras
-               optimizeExprAux (.InitOptimizeExpr betaRes.betaReduced resetCacheFlag betaRes.prevMVarIdDecls :: i_stack)
+               optimizeExprAux (.InitOptimizeExpr betaRes.betaReduced betaRes.prevMVarIdDecls :: i_stack)
              else
                -- set inFunApp flag before optimizing `f`
                setInFunApp true
@@ -140,16 +139,14 @@ partial def optimizeExprAux (stack : List OptimizeStack) : TranslateEnvT Expr :=
          -- try to reduce app if all params are constructors
          else if let some re ← reduceApp? f args then
            -- trace[Optimize.reduceApp] "application reduction {reprStr f} {reprStr args} => {reprStr re}"
-           let resetCacheFlag ← getResetCacheFlag
-           optimizeExprAux (.InitOptimizeExpr re.betaReduced resetCacheFlag re.prevMVarIdDecls :: xs)
+           optimizeExprAux (.InitOptimizeExpr re.betaReduced re.prevMVarIdDecls :: xs)
          -- unfold non-recursive and non-opaque functions
          -- NOTE: beta reduction performed by getUnfoldFunDef? when rf is a lambda term
          -- NOTE: we can only unfold once all parameters have been optimized.
          else if let some r ← getUnfoldFunDef? f args then
            -- trace[Optimize.unfoldDef] "unfolding function definition {reprStr f} {reprStr args} => {reprStr fdef}"
            let fdef := r.betaReduced
-           let resetCacheFlag ← if fdef.hasMVar then getResetCacheFlag else pure false
-           optimizeExprAux (.InitOptimizeExpr fdef resetCacheFlag r.prevMVarIdDecls :: xs)
+           optimizeExprAux (.InitOptimizeExpr fdef r.prevMVarIdDecls :: xs)
          -- normalizing partially apply function after unfolding non-opaque functions
          else if let some pe ← normPartialFun? f args then
            -- trace[Optimize.normPartial] "normalizing partial function {reprStr f} {reprStr args} => {reprStr pe}"

@@ -36,8 +36,8 @@ instance : Repr (Option MVarIdDecls) where
   reprPrec _ _ := "<MVarIdDecls>"
 
 inductive OptimizeStack where
- | InitOptimizeExpr (e : Expr) (resetCacheFlag := false) (mvarDecls : Option MVarIdDecls := none)
- | InitOptimizeReturn (e : Expr) (isGlobal : Bool) (resetCacheFlag : Bool) (mvarDecls : Option MVarIdDecls)
+ | InitOptimizeExpr (e : Expr) (mvarDecls : Option MVarIdDecls := none)
+ | InitOptimizeReturn (e : Expr) (isGlobal : Bool) (mvarDecls : Option MVarIdDecls)
  | InitOpaqueRecExpr (f : Expr) (args : Array Expr)
  | RecFunDefWaitForStorage (args : Array Expr) (instApp : Expr)
                            (subsInts : Expr) (params : ImplicitParameters)
@@ -113,19 +113,12 @@ def restoreMVarDecls (optDecls : Option MVarIdDecls) : TranslateEnvT Unit :=
                                      decls := m.decls.insert d.mvarId d.decl }
       decls.forM handleDecl
 
-@[always_inline, inline]
-def skipRewriteCache (a : Expr) : TranslateEnvT Bool := do
-  if ← isSkipRewriteCache
-  then return a.hasMVar
-  else return false
-
 def stackContinuity (stack : List OptimizeStack) (optExpr : Expr) (skipCache := false) : TranslateEnvT OptimizeContinuity := do
   match stack with
   | [] => return Sum.inr optExpr
 
-  | .InitOptimizeReturn e isGlobal resetCacheFlag mvarDecls :: xs =>
-       if !skipCache && !(← skipRewriteCache e) then updateOptimizeEnvCache e optExpr isGlobal
-       if resetCacheFlag then setSkipRewriteCache false
+  | .InitOptimizeReturn e isGlobal mvarDecls :: xs =>
+       if !skipCache && !e.hasMVar then updateOptimizeEnvCache e optExpr isGlobal
        restoreMVarDecls mvarDecls
        match xs with
        | [] => return Sum.inr optExpr
@@ -167,9 +160,8 @@ def stackContinuity (stack : List OptimizeStack) (optExpr : Expr) (skipCache := 
        -- check if optExpr is a lambda
        if optExpr.isLambda then
          -- perform beta reduction and apply optimization
-         let resetCacheFlag ← getResetCacheFlag
          let betaRes ← withLocalContext $ do betaLambdaEnv optExpr args
-         return Sum.inl (.InitOptimizeExpr betaRes.betaReduced resetCacheFlag betaRes.prevMVarIdDecls :: xs)
+         return Sum.inl (.InitOptimizeExpr betaRes.betaReduced betaRes.prevMVarIdDecls :: xs)
        else
          let (rf, extraArgs) := getAppFnWithArgs optExpr
          let args := extraArgs ++ args
@@ -342,15 +334,15 @@ def optimizeIfThenElse? (f : Expr) (args : Array Expr) (stack : List OptimizeSta
    mkOptimizeContinuity (← optimizeDITE f args) stack
 
 @[always_inline, inline]
-def isInOptimizeEnvCache (a : Expr) (stack : List OptimizeStack) (resetCacheFlag : Bool) (mvarDecls : Option MVarIdDecls) : TranslateEnvT (Sum (List OptimizeStack) OptimizeContinuity) := do
+def isInOptimizeEnvCache (a : Expr) (stack : List OptimizeStack) (mvarDecls : Option MVarIdDecls) : TranslateEnvT (Sum (List OptimizeStack) OptimizeContinuity) := do
   -- NOTE: Always consider global context when `a` does not contain any FVar/MVar.
   let isGlobal := !(hasVar a) || (← isGlobalContext)
-  if ← skipRewriteCache a then
-    return Sum.inl (.InitOptimizeReturn a isGlobal resetCacheFlag mvarDecls :: stack)
-  else
+  let useCache := !a.hasMVar
+  if useCache then
     match (← isInOptimizeCache? a isGlobal) with
     | some b => Sum.inr <$> stackContinuity stack b
-    | none => return Sum.inl (.InitOptimizeReturn a isGlobal resetCacheFlag mvarDecls :: stack)
+    | none => return Sum.inl (.InitOptimizeReturn a isGlobal mvarDecls :: stack)
+  else return Sum.inl (.InitOptimizeReturn a isGlobal mvarDecls :: stack)
 
   where
     hasVar (e : Expr) : Bool := e.hasFVar || e.hasMVar
