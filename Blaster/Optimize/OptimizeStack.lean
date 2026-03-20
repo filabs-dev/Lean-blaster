@@ -109,8 +109,11 @@ def restoreMVarDecls (optDecls : Option MVarIdDecls) : TranslateEnvT Unit :=
   | none => pure ()
   | some decls =>
       let handleDecl (d : MVarIdDecl) : TranslateEnvT Unit := do
-        modifyMCtx fun m => { m with eAssignment := m.eAssignment.insert d.mvarId d.value
-                                     decls := m.decls.insert d.mvarId d.decl }
+        let ⟨d1, d2, _, _, d5, d6, d7, d8⟩ ← d.mvarId.getDecl
+        modifyMCtx fun ⟨m1, m2, m3, m4, decls, m6, m7, eAssignment, m9⟩ =>
+                       ⟨m1, m2, m3, m4,
+                        decls.insert d.mvarId ⟨d1, d2, d.type, d.depth, d5, d6, d7, d8⟩, m6, m7,
+                        eAssignment.insert d.mvarId d.value, m9⟩
       decls.forM handleDecl
 
 def stackContinuity (stack : List OptimizeStack) (optExpr : Expr) (skipCache := false) : TranslateEnvT OptimizeContinuity := do

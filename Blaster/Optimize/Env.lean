@@ -1506,8 +1506,10 @@ def isInductiveTypeExpr (e : Expr) : TranslateEnvT Bool := do
 
 structure MVarIdDecl where
   mvarId : MVarId
-  decl : MetavarDecl
+  type : Expr
+  depth : Nat
   value : Expr
+deriving Inhabited
 
 abbrev MVarIdDecls := Array MVarIdDecl
 
@@ -1533,11 +1535,27 @@ def getMVarValue (mvarId : MVarId) : TranslateEnvT Expr := do
   | none => throwEnvError "getMVarValue: assignment expected for meta variable {mvarId} !!!"
 
 @[inline] def assignMVar (mvarId : MVarId) (t : Expr) (val : Expr) : TranslateEnvT Unit := do
-  let decl ← mvarId.getDecl
+  let ⟨d1, d2, _, _, d5, d6, d7, d8⟩ ← mvarId.getDecl
   modifyMCtx fun ⟨depth, m2, m3, m4, decls, m6, m7, eAssignment, m9⟩ =>
                  ⟨depth, m2, m3, m4,
-                  decls.insert mvarId {decl with type := t, depth := depth}, m6, m7,
+                  decls.insert mvarId ⟨d1, d2, t, depth, d5, d6, d7, d8⟩, m6, m7,
                   eAssignment.insert mvarId val, m9⟩
+
+@[always_inline, inline]
+unsafe def getMVarDeclsImp (mvars : Array Expr) : TranslateEnvT MVarIdDecls := do
+  let rec loop (idx : USize) (stop : USize) (res : MVarIdDecls) : TranslateEnvT MVarIdDecls := do
+      if idx ≥ stop then return res
+      else
+         let m := mvars.uget idx lcProof
+         let ⟨_, _, t, depth, _, _, _, _⟩ ← m.mvarId!.getDecl
+         loop (idx + 1) stop (res.uset idx ⟨m.mvarId!, t, depth, ← getMVarValue m.mvarId!⟩ lcProof)
+  loop 0 mvars.usize (Array.replicate mvars.size default)
+
+@[implemented_by getMVarDeclsImp]
+def getMVarDecls (mvars : Array Expr) : TranslateEnvT MVarIdDecls :=
+  mvars.mapM (λ m => do
+               let ⟨_d1, _d2, t, depth, _d5, _d6, _d7, _d8⟩ ← m.mvarId!.getDecl
+               return ⟨m.mvarId!, t, depth, ← getMVarValue m.mvarId!⟩)
 
 /-- If `e` is a lambda expression, than "beta-reduce" it using assigned meta-variables w.r.t. `args` such that:
     - let types ← getLambdaBinderInstantiatedTypes e args
@@ -1559,6 +1577,7 @@ def getMVarValue (mvarId : MVarId) : TranslateEnvT Expr := do
          - Add `(e, types.size) := betaExpr` to betaLambdaCache
          - return { betaReduced := betaExpr, prevMVarIdDecls := none }
 -/
+@[always_inline, inline]
 def betaLambdaEnv (e : Expr) (args : Array Expr) : TranslateEnvT BetaLambdaResult := do
   let types ← getLambdaBinderInstantiatedTypes e args
   let betaRes ← getBetaReduce e types args
@@ -1572,7 +1591,7 @@ def betaLambdaEnv (e : Expr) (args : Array Expr) : TranslateEnvT BetaLambdaResul
         for h : i in [:mvars.size] do
           assignMVar mvars[i].mvarId! types[i]! val[i]!
       let assignMVars (mvars : Array Expr) (types : Array Expr) (val : Array Expr) : TranslateEnvT MVarIdDecls := do
-        let decls ← mvars.mapM (λ m => return ⟨m.mvarId!, ← m.mvarId!.getDecl, ← getMVarValue m.mvarId!⟩)
+        let decls ← getMVarDecls mvars
         assignMVars' mvars types val
         return decls
       match (← get).optEnv.memCache.betaLambdaCache.get? (e, types.size) with
