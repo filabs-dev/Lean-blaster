@@ -93,8 +93,8 @@ def isITESwap? (f : Expr) (args : Array Expr) : TranslateEnvT (Option Expr) := d
 def diteFactorize? (a : Expr) (t : Expr) (e : Expr) : TranslateEnvT (Option Expr) := do
   match t, e with
   | Expr.lam n1 dc1 thn bi1, Expr.lam n2 dc2 els bi2 =>
-      let some (sort1, c1, t1, e1) := dite'? thn | return none
-      let some (_sort2, c2, t2, e2) := dite'? els | return none
+      let some (dite_op, sort1, c1, t1, e1) := dite'? thn | return none
+      let some (_, _sort2, c2, t2, e2) := dite'? els | return none
       if exprEq t1 t2 then
         if exprEq e1 e2 then
           if !c1.hasLooseBVars && !c2.hasLooseBVars then
@@ -106,7 +106,7 @@ def diteFactorize? (a : Expr) (t : Expr) (e : Expr) : TranslateEnvT (Option Expr
             let hName ← Term.mkFreshBinderName
             let lam1 := mkLambda hName BinderInfo.default or_e t1
             let lam2 := mkLambda hName BinderInfo.default (mkApp (← mkPropNotOp) or_e) e1
-            return mkApp4 (← mkBlasterDIteOp) sort1 or_e lam1 lam2
+            return mkApp4 dite_op sort1 or_e lam1 lam2
           else return none
       if exprEq c1 c2 then
         if exprEq t1 t2 then
@@ -118,8 +118,8 @@ def diteFactorize? (a : Expr) (t : Expr) (e : Expr) : TranslateEnvT (Option Expr
                   withLocalDecl' x1 bi1' tc1 fun x1' => do
                     let lam1 ← mkLambdaFVar n1' (instantiate1' e1' x1')
                     let lam2 ← mkLambdaFVar n2' (instantiate1' e2' x1')
-                    let dite ← mkLambdaFVar x1' (mkApp4 (← mkBlasterDIteOp) sort1 a lam1 lam2)
-                    return mkApp4 (← mkBlasterDIteOp) sort1 c1 t1 dite
+                    let dite ← mkLambdaFVar x1' (mkApp4 dite_op sort1 a lam1 lam2)
+                    return mkApp4 dite_op sort1 c1 t1 dite
               |_, _ => return none
         else if exprEq e1 e2 then
            withLocalDecl' n1 bi1 dc1 fun n1' => do
@@ -130,8 +130,8 @@ def diteFactorize? (a : Expr) (t : Expr) (e : Expr) : TranslateEnvT (Option Expr
                   withLocalDecl' x1 bi1' tc1 fun x1' => do
                     let lam1 ← mkLambdaFVar n1' (instantiate1' t1' x1')
                     let lam2 ← mkLambdaFVar n2' (instantiate1' t2' x1')
-                    let dite ← mkLambdaFVar x1' (mkApp4 (← mkBlasterDIteOp) sort1 a lam1 lam2)
-                    return mkApp4 (← mkBlasterDIteOp) sort1 c1 dite e1
+                    let dite ← mkLambdaFVar x1' (mkApp4 dite_op sort1 a lam1 lam2)
+                    return mkApp4 dite_op sort1 c1 dite e1
               |_, _ => return none
         else if exprEq t1 e2 && exprEq t2 e1 then
           setRestart
@@ -139,7 +139,7 @@ def diteFactorize? (a : Expr) (t : Expr) (e : Expr) : TranslateEnvT (Option Expr
           let hName ← Term.mkFreshBinderName
           let lam1 := mkLambda hName BinderInfo.default eq_cond t1
           let lam2 := mkLambda hName BinderInfo.default (mkApp (← mkPropNotOp) eq_cond) e1
-          return mkApp4 (← mkBlasterDIteOp) sort1 eq_cond lam1 lam2
+          return mkApp4 dite_op sort1 eq_cond lam1 lam2
         else return none
       else return none
   | _, _ => return none

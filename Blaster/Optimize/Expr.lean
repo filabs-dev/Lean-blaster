@@ -460,20 +460,20 @@ def isIntNegExprOf (e1: Expr) (e2 : Expr) : Bool :=
 /-- Determine if `e` is an `Blaster.ite'` expression and return its corresponding arguments.
     Otherwise return `none`.
 -/
-@[always_inline, inline] def ite'? (e : Expr) : Option (Expr × Expr × Expr × Expr) :=
+@[always_inline, inline] def ite'? (e : Expr) : Option (Expr × Expr × Expr × Expr × Expr) :=
   match e with
-  | Expr.app (Expr.app (Expr.app (Expr.app (Expr.const ``Blaster.ite' _) psort) pcond) e1) e2 =>
-      some (psort, pcond, e1, e2)
+  | Expr.app (Expr.app (Expr.app (Expr.app p@(Expr.const ``Blaster.ite' _) psort) pcond) e1) e2 =>
+      some (p, psort, pcond, e1, e2)
   | _ => none
 
 
 /-- Determine if `e` is an `Blaster.dite'` expression and return its corresponding arguments.
     Otherwise return `none`.
 -/
-@[always_inline, inline] def dite'? (e : Expr) : Option (Expr × Expr × Expr × Expr) :=
+@[always_inline, inline] def dite'? (e : Expr) : Option (Expr × Expr × Expr × Expr × Expr) :=
   match e with
-  | Expr.app (Expr.app (Expr.app (Expr.app (Expr.const ``Blaster.dite' _) psort) pcond) e1) e2 =>
-      some (psort, pcond, e1, e2)
+  | Expr.app (Expr.app (Expr.app (Expr.app p@(Expr.const ``Blaster.dite' _) psort) pcond) e1) e2 =>
+      some (p, psort, pcond, e1, e2)
   | _ => none
 
 /-- Return `true` only when `e := Expr.const ``Blaster.dite' _`

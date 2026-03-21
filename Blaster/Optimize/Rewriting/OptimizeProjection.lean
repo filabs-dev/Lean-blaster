@@ -44,16 +44,14 @@ def optimizeProjection? (n : Name) (idx : Nat) (s : Expr) : TranslateEnvT (Optio
              mkLambdaFVars #[x] (mkProj typeName idx (ite_e.beta #[x]))
 
     diteProj? (typeName : Name) (idx : Nat) (struct : Expr) : TranslateEnvT (Option Expr) := do
-      let some (_psort, pcond, e1, e2) := dite'? struct | return none
+      let some (dite_op, _psort, pcond, e1, e2) := dite'? struct | return none
       let retType ← inferTypeEnv (mkProj n idx s)
       let e1' ← updateDIteExprWithProj typeName idx pcond e1
       let e2' ← updateDIteExprWithProj typeName idx (mkApp (← mkPropNotOp) pcond) e2
-      return mkApp4 (← mkBlasterDIteOp) retType pcond e1' e2'
+      return mkApp4 dite_op retType pcond e1' e2'
 
-    updateRhsWithProj (typeName : Name) (idx : Nat) (lhs : Array Expr) (rhs : Expr) : TranslateEnvT Expr := do
-      let altArgsRes ← retrieveAltsArgs lhs
-      let nbParams := altArgsRes.altArgs.size
-      applyOnLambdaBoundedBody rhs (max 1 nbParams) (fun body => return  mkProj typeName idx body)
+    updateRhsWithProj (typeName : Name) (idx : Nat) (nbParams : Nat) (rhs : Expr) : TranslateEnvT Expr := do
+      applyOnLambdaBoundedBody rhs nbParams (fun body => return  mkProj typeName idx body)
 
     matchProj? (typeName : Name) (idx : Nat) (struct : Expr) : TranslateEnvT (Option Expr) := do
       let (f, args) := getAppFnWithArgs struct
@@ -64,8 +62,7 @@ def optimizeProjection? (n : Name) (idx : Nat) (s : Expr) : TranslateEnvT (Optio
       let mut pargs := args
       for i in [argInfo.getFirstAltPos : argInfo.arity] do
         let altIdx := i - argInfo.getFirstAltPos
-        let lhs ← forallTelescope alts[altIdx]! fun _ b => pure b.getAppArgs
-        pargs ← pargs.modifyM i (updateRhsWithProj typeName idx lhs)
+        pargs ← pargs.modifyM i (updateRhsWithProj typeName idx alts[altIdx]!.getNumHeadForalls)
       -- update ret type for pulled over match
       pargs ← pargs.modifyM idxType (updateMatchReturnType retType)
       return (mkAppN argInfo.nameExpr pargs)

@@ -94,7 +94,6 @@ partial def optimizeExprAux (stack : List OptimizeStack) : TranslateEnvT Expr :=
 
   | .AppOptimizeImplicitArgs f args idx startIdx stopIdx pInfo :: xs =>
        if idx ≥ stopIdx then
-         let args ← resolveMVarsArgs args
          if isBlasterDiteConst f && args.size ≥ 2 then
            -- applying choice reduction to avoid optimizing unreachable arguments in Blaster.dite'
            let condOpt := .InitOptimizeExpr args[1]!
@@ -188,15 +187,6 @@ partial def optimizeExprAux (stack : List OptimizeStack) : TranslateEnvT Expr :=
       if ← isCtorExpr f
       then optimizeConstApp f args stack
       else stackContinuity stack (← mkExpr $ mkAppN f args)
-
-    @[always_inline, inline]
-    resolveMVarsArgs (args : Array Expr) : TranslateEnvT (Array Expr) :=
-      let rec visit (idx : Nat) (stop : Nat) (args : Array Expr) : TranslateEnvT (Array Expr) := do
-         if idx ≥ stop then return args
-         else if args[idx]!.isMVar
-         then visit (idx + 1) stop (args.set! idx (← getMVarValue args[idx]!.mvarId!))
-         else visit (idx + 1) stop args
-      visit 0 args.size args
 
     /-- Given `e := Expr.fVar fv` perform the following:
          - When `some v := fv.getValue?`

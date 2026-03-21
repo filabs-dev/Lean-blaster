@@ -14,7 +14,7 @@ private partial def isCstMatchPropAux (stack : List Expr) : TranslateEnvT Bool :
     if (← isNormConstructor p) then isCstMatchPropAux xs
     else
      match dite'? p with
-     | some (_sort, _cond, e1, e2) =>
+     | some (_op, _sort, _cond, e1, e2) =>
           isCstMatchPropAux ((← extractDependentITEExpr e1) :: (← extractDependentITEExpr e2) :: xs)
      | none =>
          let (f, args) := getAppFnWithArgs p
@@ -343,7 +343,7 @@ def constMatchPropagation?
 
     @[always_inline, inline]
     isDiteArg (idx : Nat) : TranslateEnvT (Option Expr) := do
-      if let some (_psort, pcond, e1, e2) := dite'? cargs[idx]! then
+      if let some (dite_op, _psort, pcond, e1, e2) := dite'? cargs[idx]! then
         -- NOTE: we also need to cater for function as return type,
         -- i.e., match expression returns a function. Hence, extra arguments are now applied to dite.
         let margs := cargs.take mInfo.arity
@@ -353,7 +353,7 @@ def constMatchPropagation?
         let retType := getLambdaBody margs[mInfo.getFirstDiscrPos - 1]!
         let e1' ← pushMatchInDIteExpr cm margs idx e1
         let e2' ← pushMatchInDIteExpr cm margs idx e2
-        let diteExpr := mkApp4 (← mkBlasterDIteOp) retType pcond e1' e2'
+        let diteExpr := mkApp4 dite_op retType pcond e1' e2'
         if extra_args.isEmpty
         then return diteExpr
         else return mkAppN diteExpr extra_args
@@ -435,7 +435,7 @@ def optimizeMatchAlt
  let h ← addNotEqPatternToContext args mInfo alts (← getMatchContext) 0 currIdx
  forallTelescope alts[currIdx]! fun xs b => do
  let lhs := b.getAppArgs
- lambdaBoundedTelescope rhs (max 1 (← retrieveAltsArgs lhs).altArgs.size) fun params body => do
+ lambdaBoundedTelescope rhs xs.size fun params body => do
    let mut mcontext := h
    let mut idxParams := 0
    let mut body := body

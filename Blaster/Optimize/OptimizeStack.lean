@@ -167,7 +167,7 @@ def stackContinuity (stack : List OptimizeStack) (optExpr : Expr) (skipCache := 
          return Sum.inl (.InitOptimizeExpr betaRes.betaReduced betaRes.prevMVarIdDecls :: xs)
        else
          let (rf, extraArgs) := getAppFnWithArgs optExpr
-         let args := extraArgs ++ args
+         let args ← resolveMVarsArgs extraArgs args
          let is_match ← isMatchExpr rf
          if (← isNotFun rf <&&> pure !is_match) then
             return Sum.inl (.NonFunOptimizeArgs rf args extraArgs.size args.size :: xs)
@@ -320,6 +320,29 @@ def stackContinuity (stack : List OptimizeStack) (optExpr : Expr) (skipCache := 
           return some (mInfo, matchFun)
         else return none
       else return none
+
+    @[always_inline, inline]
+    resolveMVarsArgs (extra_args : Array Expr) (args : Array Expr) : TranslateEnvT (Array Expr) :=
+      let rec visit (idx : Nat) (stop : Nat) (args : Array Expr) : TranslateEnvT (Array Expr) := do
+         if idx ≥ stop then return args
+         else if args[idx]!.isMVar
+         then visit (idx + 1) stop (args.set! idx (← getMVarValue args[idx]!.mvarId!))
+         else visit (idx + 1) stop args
+      let rec visit'
+          (idx : Nat) (offset : Nat) (stop : Nat)
+          (extra_args : Array Expr) (args : Array Expr) (pargs : Array Expr) : TranslateEnvT (Array Expr) := do
+         if idx ≥ stop then return pargs
+         else
+           let p := if idx < offset then extra_args[idx]! else args[idx - offset]!
+           if p.isMVar
+           then visit' (idx + 1) offset stop extra_args args (pargs.push (← getMVarValue p.mvarId!))
+           else visit' (idx + 1) offset stop extra_args args (pargs.push p)
+      let extra_size := extra_args.size
+      if extra_size == 0 then
+        visit 0 args.size args
+      else
+        let stop := extra_size + args.size
+        visit' 0 extra_size stop extra_args args (Array.emptyWithCapacity stop)
 
 @[always_inline, inline]
 def mkOptimizeContinuity (e : Expr) (stack : List OptimizeStack) : TranslateEnvT OptimizeContinuity := do

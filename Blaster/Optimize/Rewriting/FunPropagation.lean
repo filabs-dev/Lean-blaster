@@ -67,10 +67,8 @@ def normChoiceApplication?
       let dite_args := dite_args.set! 0 (args[0]!.getForallBodyMaxDepth (args.size - 4))
       return (mkAppN f dite_args)
 
-    mkAppInRhs (extra_args : Array Expr) (lhs : Array Expr) (rhs : Expr) : TranslateEnvT Expr := do
-      let altArgsRes ← retrieveAltsArgs lhs
-      let nbParams := altArgsRes.altArgs.size
-      applyOnLambdaBoundedBody rhs (max 1 nbParams) (fun body => return mkAppN body extra_args)
+    mkAppInRhs (extra_args : Array Expr) (nbParams : Nat) (rhs : Expr) : TranslateEnvT Expr := do
+      applyOnLambdaBoundedBody rhs nbParams (fun body => return mkAppN body extra_args)
 
     normMatchApp? (f : Expr) (args : Array Expr) : TranslateEnvT (Option Expr) := do
       let some argInfo ← isMatcher? f | return none
@@ -84,8 +82,7 @@ def normChoiceApplication?
       let mut margs := args.take argInfo.arity
       for i in [argInfo.getFirstAltPos : argInfo.arity] do
         let altIdx := i - argInfo.getFirstAltPos
-        let lhs ← forallTelescope alts[altIdx]! fun _ b => pure b.getAppArgs
-        margs ← margs.modifyM i (mkAppInRhs extra_args lhs)
+        margs ← margs.modifyM i (mkAppInRhs extra_args alts[altIdx]!.getNumHeadForalls)
       -- update match return type
       margs ← margs.modifyM idxType (updateMatchReturnType retType)
       return mkAppN f margs
@@ -178,7 +175,7 @@ def funPropagation? (cf : Expr) (cargs : Array Expr) (skipPropCheck := false) (r
     @[always_inline, inline]
     diteCstProp? (f : Expr) (args : Array Expr) (idxArg : Nat) : TranslateEnvT (Option Expr) := do
       -- NOTE: can't be an applied dite' function (e.g., applied to more than 4 arguments)
-      if let some (_psort, pcond, e1, e2) := dite'? args[idxArg]! then
+      if let some (dite_op, _psort, pcond, e1, e2) := dite'? args[idxArg]! then
         let pInfo ← getFunEnvInfo f
         -- NOTE: We here prefer to instantiate the generic type kept in FunEnvInfo instead
         -- of calling inferTypeEnv as the latter is costly.
@@ -187,15 +184,13 @@ def funPropagation? (cf : Expr) (cargs : Array Expr) (skipPropCheck := false) (r
         let e1' ← pushFunInDIteExpr f args idxArg pcond e1
         let e2' ← pushFunInDIteExpr f args idxArg (mkApp (← mkPropNotOp) pcond) e2
         -- NOTE: we also need to set the sort type for the pulled dite' to meet the function's return type
-        return (mkApp4 (← mkBlasterDIteOp) retType pcond e1' e2')
+        return (mkApp4 dite_op retType pcond e1' e2')
       else return none
 
     updateRhsWithFun
-      (f : Expr) (args : Array Expr) (idxField : Nat) (lhs : Array Expr)
+      (f : Expr) (args : Array Expr) (idxField : Nat) (nbParams : Nat)
       (rhs : Expr) : TranslateEnvT Expr := do
-        let altArgsRes ← retrieveAltsArgs lhs
-        let nbParams := altArgsRes.altArgs.size
-        applyOnLambdaBoundedBody rhs (max 1 nbParams) (fun body => return mkAppN f (args.set! idxField body))
+        applyOnLambdaBoundedBody rhs nbParams (fun body => return mkAppN f (args.set! idxField body))
 
     /-- Implements match over ctor rule -/
     @[always_inline, inline]
@@ -216,8 +211,7 @@ def funPropagation? (cf : Expr) (cargs : Array Expr) (skipPropCheck := false) (r
           let mut pargs ← pargs.modifyM idxType (updateMatchReturnType retType)
           for i in [argInfo.getFirstAltPos : argInfo.arity] do
             let altIdx := i - argInfo.getFirstAltPos
-            let lhs ← forallTelescope alts[altIdx]! fun _ b => pure b.getAppArgs
-            pargs ← pargs.modifyM i (updateRhsWithFun f args idxArg lhs)
+            pargs ← pargs.modifyM i (updateRhsWithFun f args idxArg alts[altIdx]!.getNumHeadForalls)
           return (mkAppN argInfo.nameExpr pargs)
       else return none
 
