@@ -149,17 +149,11 @@ def diteFactorize? (a : Expr) (t : Expr) (e : Expr) : TranslateEnvT (Option Expr
 
      - sif h : False then e1 else e2 ==> applyExtraArgs e2 -- TODO: consider proof reconstruction
 
-     - sif h : c then e1 else e2 ==> applyExtraArgs e1
-           (if c := _ ∈ hypothesisContext.hypothesisMap ∧ ¬ e1.hasLooseBVars)
+     - sif h : c then e1 else e2 ==> applyExtraArgs (mkApp e1 h')
+           (if c := h' ∈ hypothesisContext.hypothesisMap)
 
-     - sif h : c then e1 else e2 ==> applyExtraArgs e2
-           (if ∃ e := _ ∈ hypothesisContext.hypothesisMap ∧ ¬ e2.hasLooseBVars ∧ e = ¬ c )
-
-     - sif h : c then e1 else e2 ==> applyExtraArgs e1[h/h']
-           (if c := h' ∈ hypothesisContext.hypothesisMap ∧ e1.hasLooseBVars)
-
-     - sif h : c then e1 else e2 ==> applyExtraArgs e2[h/h']
-          (if ∃ e := h' ∈ hypothesisContext.hypothesisMap ∧ e2.hasLooseBVars ∧ e = ¬ c)
+     - sif h : c then e1 else e2 ==> applyExtraArgs (mkApp e2 h')
+           (if ∃ e := h' ∈ hypothesisContext.hypothesisMap ∧ e = ¬ c)
 
      - sif h : c then e1 else e2 ==> (h : c → e1) ∧ (h : ¬ c → e2) (if Type(e1) = Prop)
          -- TO BE REMOVED: when performing normalization at the implication level
@@ -207,7 +201,7 @@ def optimizeDITEChoice (f : Expr) (args : Array Expr) : TranslateEnvT (Option Ex
 
    /-- Given `cond` and `t` the condition and then/else expression for a Blaster.dite' expression,
        perform the following:
-        - When `c := h' ∈ hypothesisContext.hypothesisMap ∧ e.hasLooseBVars`
+        - When `c := h' ∈ hypothesisContext.hypothesisMap`
             - return `some $ mkApp t h'`
         - Otherwise
             - return `none`
