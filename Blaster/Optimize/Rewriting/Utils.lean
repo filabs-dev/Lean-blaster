@@ -12,6 +12,7 @@ def isUnsafeDef (n : Name) : TranslateEnvT Bool :=
 
 /-- Return `true` if e corresponds to an enumerator constructor (i.e., constructor without any parameters).
 -/
+@[always_inline, inline]
 def isEnumConst (e : Expr) : TranslateEnvT Bool := do
   match e with
   | Expr.const n _ =>
@@ -21,6 +22,7 @@ def isEnumConst (e : Expr) : TranslateEnvT Bool := do
 
 /-- Return `true` if e corresponds to a nullary constructor or a fully applied parametric constructor.
 -/
+@[always_inline, inline]
 def isFullyAppliedConst (e : Expr) : TranslateEnvT Bool := do
  match e.getAppFn' with
  | Expr.const n _ =>

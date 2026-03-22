@@ -182,7 +182,7 @@ def funPropagation? (cf : Expr) (cargs : Array Expr) (skipPropCheck := false) (r
         -- NOTE: FunEnvInfo has already been added in the cache at this stage.
         let retType := inferAppType pInfo.type args
         let e1' ← pushFunInDIteExpr f args idxArg pcond e1
-        let e2' ← pushFunInDIteExpr f args idxArg (mkApp (← mkPropNotOp) pcond) e2
+        let e2' ← pushFunInDIteExpr f args idxArg (mkApp (mkConst ``Not) pcond) e2
         -- NOTE: we also need to set the sort type for the pulled dite' to meet the function's return type
         return (mkApp4 dite_op retType pcond e1' e2')
       else return none

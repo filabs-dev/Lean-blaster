@@ -207,7 +207,21 @@ def forallMetaTelescopeEnv (type : Expr) : TranslateEnvT ForallMeta := do
 @[always_inline, inline]
 private def withLocalDeclAux (name : Name) (bi : BinderInfo) (type : Expr) (k : Expr → TranslateEnvT α) : TranslateEnvT α := do
   IO.setNumHeartbeats 0
-  withLocalDecl name bi type k
+  let fvarId ← mkFreshFVarId
+  let ⟨fvarIdToDecl, decls, c3⟩ ← getLCtx
+  let localInsts ← getLocalInstances
+  let decl := LocalDecl.cdecl decls.size fvarId name type bi .default
+  let optClass ← isClassConstraintExpr? type
+  let fvar := mkFVar fvarId
+  let localInsts :=
+    match optClass with
+    | none => localInsts
+    | some c =>
+      if decl.isImplementationDetail
+      then localInsts
+      else localInsts.push { className := c, fvar := fvar }
+  withLCtx ⟨fvarIdToDecl.insert fvarId decl, decls.push decl, c3⟩ localInsts do
+    k fvar
 
 /-- Same as default withLocalDecl but rests heartbeats. -/
 @[always_inline, inline]

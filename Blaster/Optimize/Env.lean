@@ -109,11 +109,20 @@ instance instBeqEnvName : BEq Name where
     if nameEq x y then true
     else Name.beq x y
 
+structure EqualityEntry where
+  /-- Expression replacing lhs of Eq -/
+  rhs : Expr
+  /-- flag set to `true` only when `rhs` must be optimized
+      This flag is set to true only when propagating match pattern in rhs
+  -/
+  toOptimize : Bool
+ deriving Repr
+
 abbrev HypothesisMap := Std.HashMap Lean.Expr Lean.Expr
 abbrev RewriteCacheMap := Std.HashMap Lean.Expr Lean.Expr
 abbrev MatchEntryMap := Std.HashMap Lean.Expr MatchEntry -- with key corresponding to a match pattern
 abbrev MatchContextMap := Std.HashMap Lean.Expr MatchEntryMap  -- with key corresponding to a match discriminator
-abbrev EqualityMap := Std.HashMap Lean.Expr Lean.Expr -- with key corresponding to expression to be replaced.
+abbrev EqualityMap := Std.HashMap Lean.Expr EqualityEntry -- with key corresponding to expression to be replaced.
 abbrev BetaLambdaMap := Std.HashMap (Lean.Expr × Nat) BetaLambda -- with Nat corresponding to number of args applied to lambda expression.
 abbrev ForallMetaMap := Std.HashMap Lean.Expr ForallMeta
 

@@ -47,7 +47,7 @@ def optimizeProjection? (n : Name) (idx : Nat) (s : Expr) : TranslateEnvT (Optio
       let some (dite_op, _psort, pcond, e1, e2) := dite'? struct | return none
       let retType ← inferTypeEnv (mkProj n idx s)
       let e1' ← updateDIteExprWithProj typeName idx pcond e1
-      let e2' ← updateDIteExprWithProj typeName idx (mkApp (← mkPropNotOp) pcond) e2
+      let e2' ← updateDIteExprWithProj typeName idx (mkApp (mkConst ``Not) pcond) e2
       return mkApp4 dite_op retType pcond e1' e2'
 
     updateRhsWithProj (typeName : Name) (idx : Nat) (nbParams : Nat) (rhs : Expr) : TranslateEnvT Expr := do
