@@ -197,10 +197,10 @@ private partial def mkCond
 def translateMatchAux?
   (termTranslator : Expr → TranslateEnvT SmtTerm)
   (idx : Nat) (discrs : Array Expr) (lhs : Array Expr)
-  (alt : Expr) (_matchType : Expr) (acc : Option MatchResult) : TranslateEnvT (Option MatchResult) := do
-  let altArgsRes ← retrieveAltsArgs lhs
-  let rhs := betaReduceRhs alt altArgsRes.altArgs
-  let hvars ← altArgsRes.altArgs.foldlM insertFVars .emptyWithCapacity
+  (rhs : Expr) (params : Array Expr)
+  (_matchType : Expr) (acc : Option MatchResult) : TranslateEnvT (Option MatchResult) := do
+  let rhs := betaLambda rhs params
+  let hvars ← params.foldlM insertFVars .emptyWithCapacity
   if idx == 0 then -- last pattern translated first
     -- translate all discriminators and keep in MatchResult
     let mut discrTerms := #[]

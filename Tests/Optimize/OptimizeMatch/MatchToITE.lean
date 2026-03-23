@@ -247,9 +247,9 @@ def namedPatternNat (x : Nat) (y : Nat) : Nat :=
 
 def iteNamedPatternNat (x : Nat) (y : Nat) : Nat :=
   if x = 0 then 0
-  else if y = 0 then 1
+  else if y = 0 then 1 + y
   else if x = 1 then y + 1
-  else if y = 1 then x + 1
+  else if y = 1 then x + y
   else if x ≥ 4 then y + (x + (((x - 2) + (x - 4)) + (x - 1)))
   else if x ≥ 2 ∧ y ≥ 5 then (((x + (x - 2)) * (y - 5)) * (y - 2)) * (y - 1)
   else (x * (x - 2)) * 6

@@ -18,6 +18,11 @@ partial def optimizeExprAux (stack : List OptimizeStack) : TranslateEnvT Expr :=
       match (← isInOptimizeEnvCache e xs mvarDecls) with
       | Sum.inl i_stack =>
           -- trace[Optimize.expr] "optimizing {← ppExpr e}"
+         if let some r ← isInEqualityMap? e i_stack then
+            match r with
+            | Sum.inr e' => return e'
+            | Sum.inl stack' => optimizeExprAux stack'
+         else
           match e with
           | Expr.fvar _ =>
               match (← normFVar e i_stack) with
@@ -160,7 +165,7 @@ partial def optimizeExprAux (stack : List OptimizeStack) : TranslateEnvT Expr :=
 
   | .MatchChoiceOptimizeDiscrs f args pInfo startArgIdx idx mInfo :: xs =>
         if idx ≥ mInfo.getFirstAltPos then
-          if let some r ← matchReduction? f args mInfo then
+          if let some r ← matchReduction? f args mInfo (matchToIte := true) then
             optimizeExprAux (.InitOptimizeExpr r :: xs)
           else
             -- apply optimization on remaining explicit parameters before reduction
@@ -171,16 +176,32 @@ partial def optimizeExprAux (stack : List OptimizeStack) : TranslateEnvT Expr :=
   | .MatchRhsLambdaNext next :: xs =>
       match next with
       | Expr.lam n t b bi =>
-          optimizeExprAux (.InitOptimizeExpr t :: .MatchRhsLambdaWaitForType n bi b :: xs)
+          optimizeExprAux (.MatchLhsSkipForallType t :: .MatchRhsLambdaWaitForType n bi b :: xs)
       | _ =>
          -- header on xs is expected to be .MatchRhsLambdaWaitForBody
          match (← stackContinuity xs next) with
          | Sum.inl stack' => optimizeExprAux stack'
          | _ => throwEnvError "optimizeExprAux: continuity expected for MatchRhsLambdaNext !!!"
 
+  | .MatchLhsSkipForallType e :: xs =>
+      match e with
+      | Expr.forallE n t b bi =>
+          withLocalContext $ do
+            withLocalDecl' n bi t fun x => do
+            let lctx ← mkLocalDeclStackContext (← mkLocalContext)
+            optimizeExprAux (.MatchLhsSkipForallType (instantiate1' b x) :: .MatchLhsForallWaitForBody x lctx :: xs)
+      | _ => optimizeExprAux (.InitOptimizeExpr e :: xs) -- optimize lhs body
+
   | _ => throwEnvError "optimizeExprAux: unexpected optimize stack continuity {reprStr stack} !!!"
 
   where
+
+    @[always_inline, inline]
+    isInEqualityMap? (e : Expr) (stack : List OptimizeStack) : TranslateEnvT (Option OptimizeContinuity) := do
+      let some entry := (← get).optEnv.hypothesisContext.equalityMap.get? e | return none
+      if entry.toOptimize
+      then return some $ Sum.inl (.InitOptimizeExpr entry.rhs :: stack)
+      else stackContinuity stack entry.rhs
 
     @[always_inline, inline]
     finalizeNonFunApp (f : Expr) (args : Array Expr) (stack : List OptimizeStack) : TranslateEnvT OptimizeContinuity := do

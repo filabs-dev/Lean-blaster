@@ -154,7 +154,7 @@ namespace Tests.ConstFunProp
 --   (false = c → true = (lt y w || (lt z y || z == y) && y == w)) ∧
 --   (true = c → true = (lt w w || (lt x y || lt y z && x == y) && w == w))
 -- NOTE: Test case to consider implicit parameters
-#testOptimize [ "IteOverFun_10" ]
+#testOptimize [ "IteOverFun_11" ]
   ∀ (α : Type) (c : Bool) (w x y z : α) (lt : α → α → Bool), [BEq α] →
     List.lex (if c then [w, x, y] else [y, z]) [w, y, z] lt ===>
   ∀ (α : Type) (c : Bool) (w x y z : α) (lt : α → α → Bool), [BEq α] →

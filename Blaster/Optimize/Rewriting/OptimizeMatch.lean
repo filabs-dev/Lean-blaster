@@ -95,27 +95,11 @@ partial def allExplicitParamsAreCtor (f : Expr) (args: Array Expr) (funPropagati
      if p.isProp then return true
      isFunExpr e
 
-partial def getNamedPatternExpr (p : Expr) : TranslateEnvT Expr := do
+def getNamedPatternExpr (p : Expr) : Expr :=
  match p with
- | Expr.const .. | Expr.lit .. | Expr.fvar .. | Expr.mvar .. => return p
- | Expr.app .. =>
-   let (f, args) := getAppFnWithArgs p
-   match f with
-   | Expr.const n _ =>
-        if n == ``namedPattern then
-          getNamedPatternExpr args[2]!
-        else
-          let mut args := args
-          let pInfo ← getFunEnvInfo f
-          for i in [:args.size] do
-            if i < pInfo.paramsInfo.size then
-              if pInfo.paramsInfo[i]!.isExplicit then
-                args ← args.modifyM i getNamedPatternExpr
-            else
-              args ← args.modifyM i getNamedPatternExpr
-          return mkAppN f args
-   | _ => throwEnvError "getNamedPatternExpr: const expression expected but got {reprStr f}"
- | _ => throwEnvError "getNamedPatternExpr: unexpected pattern expression: {reprStr p}"
+ | Expr.app (Expr.app (Expr.app (Expr.app (Expr.const ``namedPattern _) _t) _pn) pe) _ph => getNamedPatternExpr pe
+ | Expr.app f a => mkApp (getNamedPatternExpr f) (getNamedPatternExpr a)
+ | _ => p
 
 inductive MatchResult where
   | NoMatch : MatchResult -- result when cannot unify
@@ -142,13 +126,16 @@ partial def isPatternMatch (lhs : Expr) (rhs : Expr) : TranslateEnvT MatchResult
 
   | Expr.const n1 _, Expr.const n2 _ =>
       if n1 == n2 then return .UnifyMatch
-      else if (← isCtorName n1) && !(← isCtorName n2) then return .PotentialMatch -- case when lhs is an expression/axiom/globale variable
+      else if (← isCtorName n1) && !(← isCtorName n2) then return .PotentialMatch -- case when rhs is an expression/axiom/globale variable
       else return .NoMatch
 
   | Expr.const .., _ =>
       match rhs.getAppFn' with
-      | c2@(Expr.const ..) => isPatternMatch lhs c2
-      | _ => return .PotentialMatch -- case when lhs is an expression/fvar/mvar
+      | Expr.const n2 _ =>
+         if !(← isCtorName n2)
+         then return .PotentialMatch -- case when rhs is an expression
+         else return .NoMatch
+      | _ => return .PotentialMatch -- case when rhs is an fvar/mvar/axiom/globale variable
 
   | Expr.mvar v, _ =>
       -- assign mvar with rhs
@@ -159,7 +146,7 @@ partial def isPatternMatch (lhs : Expr) (rhs : Expr) : TranslateEnvT MatchResult
 
   | Expr.app (Expr.app (Expr.app (Expr.app (Expr.const ``namedPattern _) _t) pn) pe) _ph, _ =>
        -- assigning named pattern mvars
-       pn.mvarId!.assign (← getNamedPatternExpr pe)
+       pn.mvarId!.assign (getNamedPatternExpr pe)
        isPatternMatch pe rhs
 
   | Expr.app (Expr.app (Expr.const ``Nat.add _) (Expr.lit (Literal.natVal n1))) pn, Expr.lit (Literal.natVal n2) =>
@@ -181,7 +168,7 @@ partial def isPatternMatch (lhs : Expr) (rhs : Expr) : TranslateEnvT MatchResult
       match rhs with
       | Expr.const n2 _ =>
            if !(← isCtorName n2)
-           then return .PotentialMatch -- case when lhs is an expression/axiom/globale variable
+           then return .PotentialMatch -- case when rhs is an expression/axiom/globale variable
            else return .NoMatch
       | Expr.fvar _
       | Expr.mvar _ => return .PotentialMatch
@@ -218,9 +205,11 @@ def isPotentialMatchResult (x : MatchResult) : Bool :=
     Assume that `m` is a match expression.
 -/
 def reduceMatch? (f : Expr) (args : Array Expr) (mInfo : MatchInfo) : TranslateEnvT (Option Expr) := do
+ let eqPatternMap := (← get).optEnv.hypothesisContext.eqPatternMap
+ let (args, resolved) := resolveArgsWithEqPatternMap args mInfo.getFirstDiscrPos mInfo.getFirstAltPos eqPatternMap false
  if !(← allMatchDiscrsAreCtor args mInfo.getFirstDiscrPos mInfo.getFirstAltPos) then return none
  let m := mkAppN f args
- let useCache := !m.hasMVar
+ let useCache := !m.hasMVar && !resolved
  if useCache then
    match (← get).optEnv.whnfCache.get? m with
    | some b => return b
@@ -275,6 +264,14 @@ def reduceMatch? (f : Expr) (args : Array Expr) (mInfo : MatchInfo) : TranslateE
      else if !(← isNormConstructor args[idx]!) then return false
      else allMatchDiscrsAreCtor args (idx + 1) stop
 
+    resolveArgsWithEqPatternMap
+      (args : Array Expr) (idx : Nat)
+      (stop : Nat) (eqPatternMap : EqPatternMap) (resolved : Bool) : (Array Expr) × Bool :=
+     if idx ≥ stop then (args, resolved)
+     else
+       match eqPatternMap.get? args[idx]! with
+       | some r => resolveArgsWithEqPatternMap (args.set! idx r) (idx + 1) stop eqPatternMap resolved
+       | none => resolveArgsWithEqPatternMap args (idx + 1) stop eqPatternMap resolved
 
 /-- Apply the following constant propagation rules on match expressions, such that:
     Given match₁ e₁, ..., eₙ with
@@ -381,34 +378,63 @@ def constMatchPropagation?
       else return none
 
 
-/-- Given a match expression try reduceMatch? first and afterwards try constMatchpropagation?. -/
+/-- Given a match expression perform the following:
+    - try reduceMatch?
+    - try constMatchpropagation?.
+    - try normMatchExpr? only when flag matchToIte is set
+-/
 @[always_inline, inline]
-def matchReduction? (f : Expr) (args : Array Expr) (mInfo : MatchInfo) : TranslateEnvT (Option Expr) :=
+def matchReduction? (f : Expr) (args : Array Expr) (mInfo : MatchInfo) (matchToIte := false) : TranslateEnvT (Option Expr) :=
   withLocalContext $ do
     -- try match reduction first
     if let some r ← reduceMatch? f args mInfo then return r
     -- try to apply match constant propagation rules
-    constMatchPropagation? f args mInfo
+    if let some r ← constMatchPropagation? f args mInfo then return r
+    if matchToIte then normMatchExpr? args mInfo else return none
 
 @[always_inline, inline]
-private def addPatternInContext
-  (h : MatchContextMap) (discr : Expr)
-  (pattern : Expr) (altArgs : Option (Array Expr)) : MatchContextMap :=
+private def addNotEqPatternInContext
+  (h : MatchNotEqPatternMap) (discr : Expr) (pattern : Expr) : MatchNotEqPatternMap :=
   match h.get? discr with
-  | none => h.insert discr (Std.HashMap.emptyWithCapacity.insert pattern (mkMatchEntry altArgs))
-  | some pMap => h.insert discr (pMap.insert pattern (mkMatchEntry altArgs))
+  | none => h.insert discr (Std.HashSet.emptyWithCapacity.insert pattern)
+  | some pset => h.insert discr (pset.insert pattern)
 
- where
-   mkMatchEntry (altArgs : Option (Array Expr)) : MatchEntry :=
-    match altArgs with
-    | none => .NotEqPattern
-    | some args => .EqPattern args
 
 def isFVarPattern (e : Expr) : Bool :=
  match e with
  | Expr.fvar .. => true
  | Expr.app (Expr.app (Expr.app (Expr.app (Expr.const ``namedPattern _) _t) _n) pe) _h => isFVarPattern pe
  | _ => false
+
+
+partial def addNamedPatternToEqualityMap
+  (p : Expr) (equalityMap : EqualityMap) (eqPatternMap : EqPatternMap) : TranslateEnvT (EqualityMap × EqPatternMap) := do
+  match p with
+  | Expr.app (Expr.app (Expr.app (Expr.app (Expr.const ``namedPattern _) t) pn) pe) _ph =>
+       let pe' := getNamedPatternExpr pe
+       if t.isApp then
+         -- NOTE: we can't replace discriminator with a ctor of a parametric inductive data type
+         -- otherwise, lean will generate an error
+         addNamedPatternToEqualityMap pe equalityMap (eqPatternMap.insert pn pe')
+       else addNamedPatternToEqualityMap pe (equalityMap.insert pn ⟨pe', true⟩) eqPatternMap
+  | Expr.app f a =>
+       let (equalityMap, eqPatternMap) ← addNamedPatternToEqualityMap f equalityMap eqPatternMap
+       addNamedPatternToEqualityMap a equalityMap eqPatternMap
+  | _ => return (equalityMap, eqPatternMap)
+
+def updateEqMap
+  (lhs : Expr) (rhs : Expr) (d_type : Expr)
+  (equalityMap : EqualityMap) (eqPatternMap : EqPatternMap) : TranslateEnvT (EqualityMap × EqPatternMap) := do
+  let lhs' := getNamedPatternExpr lhs
+  if !lhs'.isFVar then
+    if ← isCtorExpr rhs.getAppFn
+    then addNamedPatternToEqualityMap lhs equalityMap eqPatternMap
+    else if d_type.isApp then
+       -- we can't replace discriminator with a ctor of a parametric inductive data type
+       -- otherwise, lean will generate an error
+       addNamedPatternToEqualityMap lhs equalityMap (eqPatternMap.insert rhs lhs')
+    else addNamedPatternToEqualityMap lhs (equalityMap.insert rhs ⟨lhs', true⟩) eqPatternMap
+  else return (equalityMap.insert lhs' ⟨rhs, false⟩, eqPatternMap)
 
 /-- Given match info `mInfo` and `args` the arguments of a match expression of the form:
       match₁ e₁, ..., eₙ with
@@ -432,31 +458,28 @@ def optimizeMatchAlt
   (stack : List OptimizeStack) : TranslateEnvT (List OptimizeStack) := withLocalContext $ do
  let currIdx := altIdx - mInfo.getFirstAltPos
  let alts ← getMatchAlts args mInfo
- let h ← addNotEqPatternToContext args mInfo alts (← getMatchContext) 0 currIdx
+ let mcontext ← addNotEqPatternToContext args mInfo alts (← getMatchContext) 0 currIdx
+ let ⟨hypothesisMap, equalityMap, eqPatternMap⟩ := (← get).optEnv.hypothesisContext
+ let nbEquality := equalityMap.size
+ let nbEqPatternMap := eqPatternMap.size
+ let discrsType := getLambdaBinderTypes args[mInfo.getFirstDiscrPos - 1]!
  forallTelescope alts[currIdx]! fun xs b => do
- let lhs := b.getAppArgs
- lambdaBoundedTelescope rhs xs.size fun params body => do
-   let mut mcontext := h
-   let mut idxParams := 0
-   let mut body := body
+   let lhs := b.getAppArgs
+   let body := betaLambda rhs xs
+   let mut equalityMap := equalityMap
+   let mut eqPatternMap := eqPatternMap
    for j in mInfo.getDiscrRange do
      let idxLhs := j - mInfo.getFirstDiscrPos
      let pattern := lhs[idxLhs]!
-     let nextIdx := idxParams + (← retrieveAltsArgs #[pattern]).altArgs.size
-     if !isFVarPattern pattern then
-       -- add EqPattern in match context only when it's a constructor
-       let patternExpr ← mkForallFVars xs (usedOnly := true) pattern
-       mcontext := addPatternInContext mcontext args[j]! patternExpr (some $ params.extract idxParams nextIdx)
-     if pattern.isFVar then
-       -- pattern should only be an fvar (i.e., not even a named pattern alias of an fvar
-       body := Expr.replaceFVar body params[idxParams]! args[j]!
-     idxParams := nextIdx
-   let matchCtx ← mkMatchStackContext mcontext
+     (equalityMap, eqPatternMap) ← updateEqMap lhs[idxLhs]! args[j]! discrsType[idxLhs]! equalityMap eqPatternMap
+   let hopt := if equalityMap.size != nbEquality || eqPatternMap.size != nbEqPatternMap
+               then some ⟨hypothesisMap, equalityMap, eqPatternMap⟩ else none
+   let matchCtx ← mkMatchStackContext mcontext hopt
    let lctx ← mkLocalDeclStackContext (← mkLocalContext)
-   return .InitOptimizeExpr body :: .MatchAltWaitForExpr params lctx matchCtx :: stack
-
+   return .InitOptimizeExpr body :: .MatchAltWaitForExpr xs lctx matchCtx :: stack
 
   where
+
    onlyOnePattern (lhs : Array Expr) (idx : Nat) (onlyOne : Bool) : TranslateEnvT Bool := do
      if h : idx ≥ lhs.size then return onlyOne
      else if !isFVarPattern lhs[idx] then
@@ -465,30 +488,30 @@ def optimizeMatchAlt
      else onlyOnePattern lhs (idx + 1) onlyOne
 
    updateNotEqContext
-     (h : MatchContextMap) (idx : Nat) (start : Nat) (stop : Nat)
-     (args : Array Expr) (lhs : Array Expr) (xs : Array Expr) : TranslateEnvT MatchContextMap := do
+     (h : MatchNotEqPatternMap) (idx : Nat) (start : Nat) (stop : Nat)
+     (args : Array Expr) (lhs : Array Expr) (xs : Array Expr) : TranslateEnvT MatchNotEqPatternMap := do
      if idx ≥ stop then return h
      else
        let pattern := lhs[idx - start]!
        if !isFVarPattern pattern then
           -- add NotEqPattern in match context only when it's a constructor
          let patternExpr ← mkForallFVars xs (usedOnly := true) pattern
-         updateNotEqContext (addPatternInContext h args[idx]! patternExpr none) (idx + 1) start stop args lhs xs
+         updateNotEqContext (addNotEqPatternInContext h args[idx]! patternExpr) (idx + 1) start stop args lhs xs
        else updateNotEqContext h (idx + 1) start stop args lhs xs
 
    addNotEqPatternToContext
-     (args : Array Expr) (mInfo : MatchInfo) (alts : Array Expr) (h : MatchContextMap) (idx : Nat)
-     (stopIdx : Nat) : TranslateEnvT MatchContextMap := do
+     (args : Array Expr) (mInfo : MatchInfo) (alts : Array Expr) (h : MatchNotEqPatternMap) (idx : Nat)
+     (stopIdx : Nat) : TranslateEnvT MatchNotEqPatternMap := do
      if idx ≥ stopIdx then return h
      else
-       let h' ←
+       let h ←
          forallTelescope alts[idx]! fun xs b => do
            let lhs := b.getAppArgs
            if ← onlyOnePattern lhs 0 false then
              -- add NotEqPattern when there is only one pattern that is a constructor
              updateNotEqContext h mInfo.getFirstDiscrPos mInfo.getFirstDiscrPos mInfo.getFirstAltPos args lhs xs
            else return h
-       addNotEqPatternToContext args mInfo alts h' (idx + 1) stopIdx
+       addNotEqPatternToContext args mInfo alts h (idx + 1) stopIdx
 
 abbrev MatchElimResult := Sum Expr BetaLambdaResult
 
@@ -501,15 +524,10 @@ abbrev MatchElimResult := Sum Expr BetaLambdaResult
      - When ∀ i ∈ [1..m], ¬ tᵢ.hasLooseBVars ∧ tᵢ = t₁
          - return `some t₁`
 
-     - When ∃ i ∈ [1..m],
-             ∀ j ∈ [1..n],
-               eⱼ := pm ∈ matchInContext ∧ p₍ᵢ₎₍ⱼ₎ := EqPattern altArgs ∈ pm ∧ ¬ isFVarPattern p₍ᵢ₎₍ⱼ₎
-          - return `some tᵢ`
-
      - When ∀ j ∈ [1..n], isFVar p₍ₘ₎₍ⱼ₎ ∧
             ∀ k ∈ [1..m-1],
               ∃ h ∈ [1..n],
-                  ( eₕ := pm ∈ matchInContext ∧ p₍ₖ₎₍ₕ₎ := NotEqPattern ∈ pm )
+                  ( eₕ := pm ∈ matchInContext ∧ p₍ₖ₎₍ₕ₎ ∈ pm )
            - return `some tₘ`
 
      - Otherwise:
@@ -518,7 +536,6 @@ abbrev MatchElimResult := Sum Expr BetaLambdaResult
 def elimMatch?
   (mInfo : MatchInfo) (args : Array Expr) : TranslateEnvT (Option MatchElimResult) := do
   if let some re ← commonRhs? mInfo args then return re
-  if let some re ← matchInHyps? mInfo args then return re
   lastPatternReduction? mInfo args
 
 where
@@ -534,41 +551,6 @@ where
     return some $ Sum.inl firstRhs
 
   @[always_inline, inline]
-  allPatternsInHyp
-    (mInfo : MatchInfo) (args : Array Expr)
-    (alt : Expr) (h : MatchContextMap) : TranslateEnvT (Bool × Array Expr) := do
-    forallTelescope alt fun xs b => do
-      let lhs := b.getAppArgs
-      let mut patternArgs := #[]
-      for j in mInfo.getDiscrRange do
-        let idxLhs := j - mInfo.getFirstDiscrPos
-        let pattern := lhs[idxLhs]!
-        if isFVarPattern pattern then return (false, #[])
-        let patternExpr ← mkForallFVars xs (usedOnly := true) pattern
-        match h.get? args[j]! with
-        | none => return (false, #[])
-        | some pm =>
-           match pm.get? patternExpr with
-           | some (.EqPattern altArgs) =>
-               patternArgs := patternArgs ++ altArgs
-           | _ => return (false, #[])
-      return (true, patternArgs)
-
-  @[always_inline, inline]
-  matchInHyps? (mInfo : MatchInfo) (args : Array Expr) : TranslateEnvT (Option MatchElimResult) := do
-    let h := (← get).optEnv.matchInContext
-    let alts ← getMatchAlts args mInfo
-    for i in [mInfo.getFirstAltPos : mInfo.arity] do
-      let altIdx := i - mInfo.getFirstAltPos
-      let (inContext, altArgs) ← allPatternsInHyp mInfo args alts[altIdx]! h
-      if inContext then
-        setRestart
-        if altArgs.isEmpty
-        then return some $ Sum.inl (getLambdaBody args[i]!) -- case when there is no free variables in pattern.
-        else return some $ Sum.inr (← betaLambdaEnv args[i]! altArgs)
-    return none
-
-  @[always_inline, inline]
   allFVarsPatterns (alt : Expr) : TranslateEnvT Bool := do
     -- NOTE: we avoid performing forallTelescope at this stage
     let lhs := alt.getForallBody.getAppArgs
@@ -580,7 +562,7 @@ where
   @[always_inline, inline]
   existsNotEqPattern
     (mInfo : MatchInfo) (args : Array Expr)
-    (alt : Expr) (h : MatchContextMap) : TranslateEnvT Bool := do
+    (alt : Expr) (h : MatchNotEqPatternMap) : TranslateEnvT Bool := do
     forallTelescope alt fun xs b => do
       let lhs := b.getAppArgs
       for j in mInfo.getDiscrRange do
@@ -589,7 +571,7 @@ where
         if !isFVarPattern pattern then
           let patternExpr ← mkForallFVars xs (usedOnly := true) pattern
           if let some pm := h.get? args[j]! then
-            if let some .NotEqPattern := pm.get? patternExpr then return true
+            if pm.contains patternExpr then return true
       return false
 
   @[always_inline, inline]
@@ -668,14 +650,7 @@ def optimizeMatch
         return Sum.inl (.InitOptimizeExpr betaRes.betaReduced betaRes.prevMVarIdDecls :: xs)
  -- check for match equivalence afterwards
  let (f', args') ← structEqMatch f args mInfo
- let some mInfo' ← isMatcher? f' |
-   throwEnvError "MatchInfo expected for {reprStr f'} previous {reprStr f}!!!"
- --  normalize match expression to ite
- match (← normMatchExpr? args' mInfo') with
- | some mdef =>
-    -- trace[Optimize.normMatch] "normalizing match to ite {reprStr f'} {reprStr args'} => {reprStr mdef}"
-    return Sum.inl (.InitOptimizeExpr mdef :: xs)
- | _ => return (← stackContinuity xs (← mkAppExpr f' args'))
+ return (← stackContinuity xs (← mkAppExpr f' args'))
 
 
 initialize

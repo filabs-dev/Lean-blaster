@@ -485,7 +485,6 @@ def isBlasterDiteConst (e : Expr) : Bool :=
   | Expr.const ``Blaster.dite' _ => true
   | _ => false
 
-
 /-- Return `true` only when `e` is a `Int` expression corresponding to one of the following:
      - `Int.ofNat (Expr.lit (Literal.natVal n))`
      - `Int.negSucc (Expr.lit (Literal.natVal n))`
@@ -550,6 +549,28 @@ partial def betaForAll (e : Expr) (args : Array Expr) : Expr :=
   else visit e 0
 
 
+
+/-- Given a fun type `(a₁ : α₁) → ... → (aₙ : αₙ) → _` to be "instantiated" with `args`, return:
+       #[ tᵢ | i ∈ [1..n],
+              isFVar args[i] → τᵢ = Type args[i] ∧
+              ¬ isFVar args[i] → τᵢ = args[i] ∧
+              isExplicit aᵢ → tᵢ = instantiateRevRange αᵢ 0 (i - 1) #[t₁,.., tᵢ₋₁] ∧
+              ¬ isExplicit aᵢ → tᵢ = instantiateRevRange τᵢ 0 (i - 1) #[t₁,.., tᵢ₋₁] ]
+-/
+@[always_inline, inline]
+def getForallBinderInstantiatedTypes (e : Expr) (args : Array Expr) : MetaM (Array Expr) :=
+  let rec loop (e : Expr) (types : Array Expr) (i : Nat) : MetaM (Array Expr) := do
+    if i < args.size then
+      match e with
+      | .forallE _ t b bi =>
+           let typ ← if args[i]!.isFVar then inferType args[i]! else pure args[i]!
+           let t := if !bi.isExplicit then typ else t
+           let t := t.instantiateRevRange 0 types.size types
+           loop b (types.push t) (i + 1)
+      | _ => return types
+    else return types
+  loop e (Array.emptyWithCapacity args.size) 0
+
 /-- Given a lambda-expression `(a₁ : α₁) → ... → (aₙ : αₙ) → _` to be "beta-reduced" with `args`, return:
        #[ tᵢ | i ∈ [1..n],
               isFVar args[i] → τᵢ = Type args[i] ∧
@@ -558,7 +579,7 @@ partial def betaForAll (e : Expr) (args : Array Expr) : Expr :=
               ¬ isExplicit aᵢ → tᵢ = instantiateRevRange τᵢ 0 (i - 1) #[t₁,.., tᵢ₋₁] ]
 -/
 @[always_inline, inline]
-partial def getLambdaBinderInstantiatedTypes (e : Expr) (args : Array Expr) : MetaM (Array Expr) :=
+def getLambdaBinderInstantiatedTypes (e : Expr) (args : Array Expr) : MetaM (Array Expr) :=
   let rec loop (e : Expr) (types : Array Expr) (i : Nat) : MetaM (Array Expr) := do
     if i < args.size then
       match e with

@@ -91,14 +91,19 @@ def removeAnnotations (e : Expr) : Expr :=
      - Normalize structure projection
 -/
 partial def normNatLitAndLambdaBeta (e : Expr) : MetaM Expr := do
-  let rec visit (e : Expr) : MetaM Expr := do
+  let rec visit (e : Expr) (skipLambdaType := false) : MetaM Expr := do
     match e with
     | Expr.const ``Nat.zero _ => return (mkRawNatLit 0)
     | Expr.app .. =>
        Expr.withApp e fun f args => do
         let mut margs := args
         for i in [:args.size] do
-          margs ← margs.modifyM i visit
+          if let some r ← getMatcherInfoExpr? f then
+             if i ≥ r.getFirstAltPos
+             then margs ← margs.modifyM i (λ m => visit m (skipLambdaType := true))
+             else margs ← margs.modifyM i visit
+          else
+            margs ← margs.modifyM i visit
         match f with
         | Expr.const n l =>
             match n with
@@ -120,15 +125,14 @@ partial def normNatLitAndLambdaBeta (e : Expr) : MetaM Expr := do
                   | _ => return mkAppN f margs
               | _ => return mkAppN f margs
 
-
         | _ =>
           if f.isLambda
           then return Expr.beta f args
           else return mkAppN f margs
     | Expr.lam n t b bi =>
-        let t' ← visit t
+        let t' ← if skipLambdaType then pure t else visit t
         withLocalDecl n bi t' fun x => do
-          mkLambdaFVars #[x] (← visit (b.instantiate1 x))
+          mkLambdaFVars #[x] (← visit (b.instantiate1 x) skipLambdaType)
     | Expr.forallE n t b bi =>
         withLocalDecl n bi (← visit t) fun x => do
           mkForallFVars #[x] (← visit (b.instantiate1 x))
@@ -142,6 +146,11 @@ partial def normNatLitAndLambdaBeta (e : Expr) : MetaM Expr := do
        return re
     | _ => return e
   visit e
+
+  where
+    getMatcherInfoExpr? (e : Expr) : MetaM (Option MatcherInfo) := do
+      let Expr.const n _ := e | return none
+      getMatcherInfo? n
 
 @[command_elab testOptimize]
 def testOptimizeImp : CommandElab := fun stx => do

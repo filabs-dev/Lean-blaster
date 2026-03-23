@@ -13,7 +13,8 @@ structure HypsStackContext where
   oldCache : Option RewriteCacheMap -- old local rewriting cache
 
 structure MatchStackContext where
-  oldMatchCtx : MatchContextMap -- old match context
+  oldMatchCtx : MatchNotEqPatternMap -- old match context
+  oldHCtx : Option HypothesisContext -- old hypothesis context
   oldCache : RewriteCacheMap -- old local rewriting cache
 
 structure LocalDeclStackContext where
@@ -61,6 +62,8 @@ inductive OptimizeStack where
  | MatchRhsLambdaWaitForType (n : Name) (bi : BinderInfo) (body : Expr)
  | MatchRhsLambdaNext (e : Expr)
  | MatchRhsLambdaWaitForBody (x : Expr) (lctx : LocalDeclContext)
+ | MatchLhsSkipForallType (e : Expr)
+ | MatchLhsForallWaitForBody (e : Expr) (lctx : LocalDeclContext)
  | MatchAltWaitForExpr (params : Array Expr) (lctx : LocalDeclContext) (mctx : MatchStackContext)
  | LetWaitForValue (body : Expr)
  | MDataRecCallWaitForExpr (data : MData)
@@ -85,14 +88,16 @@ def resetHypContext (h : HypsStackContext) : TranslateEnvT Unit := do
   | _, _ => throwEnvError "resetHypContext: invalid HypsStackContext !!!"
 
 @[always_inline, inline]
-def mkMatchStackContext (h : MatchContextMap) : TranslateEnvT MatchStackContext := do
-  let ⟨_, ⟨_, localRewriteCache, _, _, _, _, _, _, _, matchInContext, _, _, _, _⟩⟩ ← get
-  updateMatchContext h Std.HashMap.emptyWithCapacity
-  return {oldMatchCtx := matchInContext, oldCache := localRewriteCache}
+def mkMatchStackContext (mcontext : MatchNotEqPatternMap) (hopt : Option HypothesisContext) : TranslateEnvT MatchStackContext := do
+  let ⟨_, ⟨_, localRewriteCache, _, _, _, _, _, _, hypothesisContext, matchInContext, _, _, _, _⟩⟩ ← get
+  updateMatchContext mcontext hopt Std.HashMap.emptyWithCapacity
+  if hopt.isSome
+  then return {oldMatchCtx := matchInContext, oldHCtx := some hypothesisContext, oldCache := localRewriteCache}
+  else return {oldMatchCtx := matchInContext, oldHCtx := none, oldCache := localRewriteCache}
 
 @[always_inline, inline]
 def resetMatchContext (h : MatchStackContext) : TranslateEnvT Unit :=
-  updateMatchContext h.oldMatchCtx h.oldCache
+  updateMatchContext h.oldMatchCtx h.oldHCtx h.oldCache
 
 @[always_inline, inline]
 def mkLocalDeclStackContext (newCtx : LocalDeclContext) : TranslateEnvT LocalDeclContext := do
@@ -186,7 +191,8 @@ def stackContinuity (stack : List OptimizeStack) (optExpr : Expr) (skipCache := 
               match instApp with
               | Expr.lam n t b bi =>
                     let mWait := .OptimizeMatchInfoWaitForInst rf args extraArgs.size pInfo mInfo :: xs
-                    return Sum.inl (.InitOptimizeExpr t :: .MatchRhsLambdaWaitForType n bi b :: mWait)
+                    -- NOTE: we only optimize the lhs forall body and not the types.
+                    return Sum.inl (.MatchLhsSkipForallType t :: .MatchRhsLambdaWaitForType n bi b :: mWait)
               | _ => throwEnvError "stackContinuity: lambda expected for match instance but got {reprStr instApp}"
 
 
@@ -278,6 +284,13 @@ def stackContinuity (stack : List OptimizeStack) (optExpr : Expr) (skipCache := 
        -- continuity with optimizing next expression
        let e ← withLocalContext $ do mkExpr (← mkLambdaFVars' params optExpr)
        resetMatchContext mctx
+       resetLocalDeclContext lctx
+       stackContinuity xs e
+
+  | .MatchLhsForallWaitForBody x lctx :: xs =>
+       -- optExpr corresponds to the optimized lhs forall body
+       -- continuity with optimizing next expression
+       let e ← withLocalContext $ do mkForallFVar x optExpr
        resetLocalDeclContext lctx
        stackContinuity xs e
 

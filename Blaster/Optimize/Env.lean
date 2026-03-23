@@ -78,13 +78,6 @@ structure OptimizeOptions where
 instance : Inhabited OptimizeOptions where
   default := { normalizeFunCall := true, inFunApp := false, mcDepth := 0, solverOptions := default }
 
-inductive MatchEntry where
-  /-- instanitated alternative arguments for current match pattern when discriminator matches pattern -/
-  | EqPattern ( altArgs : Array Lean.Expr)
-  /-- Constructor used when discriminator does not match current pattern in match context -/
-  | NotEqPattern
- deriving Repr
-
 structure BetaLambda where
   /-- beta reduced lambda expression with MVarId as applied arguments. -/
   betaReduced : Expr
@@ -109,20 +102,19 @@ instance instBeqEnvName : BEq Name where
     if nameEq x y then true
     else Name.beq x y
 
-structure EqualityEntry where
-  /-- Expression replacing lhs of Eq -/
+structure EqualityMapEntry where
+  /-- Expression replacing lhs Eq expression -/
   rhs : Expr
-  /-- flag set to `true` only when `rhs` must be optimized
-      This flag is set to true only when propagating match pattern in rhs
-  -/
+  /-- Flag set to `true` when `rhs` must be optimized -/
   toOptimize : Bool
  deriving Repr
 
 abbrev HypothesisMap := Std.HashMap Lean.Expr Lean.Expr
 abbrev RewriteCacheMap := Std.HashMap Lean.Expr Lean.Expr
-abbrev MatchEntryMap := Std.HashMap Lean.Expr MatchEntry -- with key corresponding to a match pattern
-abbrev MatchContextMap := Std.HashMap Lean.Expr MatchEntryMap  -- with key corresponding to a match discriminator
-abbrev EqualityMap := Std.HashMap Lean.Expr EqualityEntry -- with key corresponding to expression to be replaced.
+abbrev NotEqPatterns := Std.HashSet Lean.Expr -- an element corresponding to a match pattern
+abbrev MatchNotEqPatternMap := Std.HashMap Lean.Expr NotEqPatterns  -- with key corresponding to a match discriminator
+abbrev EqualityMap := Std.HashMap Lean.Expr EqualityMapEntry -- with key corresponding to expression to be replaced.
+abbrev EqPatternMap := Std.HashMap Lean.Expr Lean.Expr -- with key corresponding to expression to be replaced.
 abbrev BetaLambdaMap := Std.HashMap (Lean.Expr × Nat) BetaLambda -- with Nat corresponding to number of args applied to lambda expression.
 abbrev ForallMetaMap := Std.HashMap Lean.Expr ForallMeta
 
@@ -138,7 +130,7 @@ structure HypothesisContext where
       The updated Map is considered only when optimizing `b`, which may also be an implication.
       (see `addHypotheses` function and `optimizeForall` rule).
   -/
- hypothesisMap : HypothesisMap
+  hypothesisMap : HypothesisMap
   /-- Map keeping track of equality introduced by implications/ite.
       An entry in this map is expected to be one of the following forms:
         - fv := Expr
@@ -146,12 +138,19 @@ structure HypothesisContext where
         - Expr := C x₁ ... xₙ
       Any occurrence of the key for a given context is replaced by the rhs value.
   -/
- equalityMap : EqualityMap
+  equalityMap : EqualityMap
+
+  /-- Map keeping track of pattern unification for a given match pattern
+      This map is populated only when a match has not been simplified by reduceMatch?
+  -/
+  eqPatternMap : EqPatternMap
+
 deriving Repr
 
 instance : Inhabited HypothesisContext where
   default := { hypothesisMap := Std.HashMap.emptyWithCapacity,
                equalityMap := Std.HashMap.emptyWithCapacity,
+               eqPatternMap := Std.HashMap.emptyWithCapacity
              }
 
 /-- Type to keep parameter info for a given function -/
@@ -299,19 +298,12 @@ structure OptimizeEnv where
   -/
   hypothesisContext : HypothesisContext
 
-  /-- Map keeping track of match patterns when optimizing a match rhs.
-      Given a match expression of the form:
-        match₁ e₁, ..., eₙ with
-        | p₍₁₎₍₁₎, ..., p₍₁₎₍ₙ₎ => t₁ x₁ ... xₙ
-          ...
-        | p₍ₘ₎₍₁₎, ..., p₍ₘ₎₍ₙ₎ => tₘ x₁ ... xₙ
-      The following entries are introduced in this map context for each tᵢ:
-        -  ∀ j ∈ [1..n], p₍ᵢ₎₍ⱼ₎ = eⱼ := (← retrieveAltsArgs #[p₍ᵢ₎₍ⱼ₎]).altArgs ∈ matchInContext
+  /-- Map keeping track of non pattern match for a discriminator when processing a match rhs.
       (see `optimizeMatchAlt` function).
 
       NOTE: The updated Map context is considered only when optimizing each `tᵢ`.
   -/
-  matchInContext : MatchContextMap
+  matchInContext : MatchNotEqPatternMap
 
   /-- Memoization maps (see not on MemoizeEnv) -/
   memCache : MemoizeEnv
@@ -568,9 +560,16 @@ def updateHypothesis (h : HypothesisContext) (localCache : RewriteCacheMap) : Tr
                    ⟨o1, localCache, o3, o4, o5, o6, o7, o8, h, o10, o11, o12, o13, o14⟩
 
 @[always_inline, inline]
-def updateMatchContext (h : MatchContextMap) (localCache : RewriteCacheMap) : TranslateEnvT Unit :=
-  modifyOptEnv fun ⟨o1, _, o3, o4, o5, o6, o7, o8, o9, _, o11, o12, o13, o14⟩ =>
-                   ⟨o1, localCache, o3, o4, o5, o6, o7, o8, o9, h, o11, o12, o13, o14⟩
+def updateMatchContext
+  (mcontext  : MatchNotEqPatternMap) (hopt : Option HypothesisContext)
+  (localCache : RewriteCacheMap) : TranslateEnvT Unit :=
+  match hopt with
+  | some hcontext =>
+         modifyOptEnv fun ⟨o1, _, o3, o4, o5, o6, o7, o8, _, _, o11, o12, o13, o14⟩ =>
+                          ⟨o1, localCache, o3, o4, o5, o6, o7, o8, hcontext, mcontext, o11, o12, o13, o14⟩
+  | none =>
+         modifyOptEnv fun ⟨o1, _, o3, o4, o5, o6, o7, o8, o9, _, o11, o12, o13, o14⟩ =>
+                          ⟨o1, localCache, o3, o4, o5, o6, o7, o8, o9, mcontext, o11, o12, o13, o14⟩
 
 @[always_inline, inline]
 def updateLocalContext (h : LocalDeclContext) : TranslateEnvT Unit :=
@@ -647,7 +646,7 @@ def isInFunApp : TranslateEnvT Bool :=
   return (← get).optEnv.options.inFunApp
 
 @[always_inline, inline]
-def getMatchContext : TranslateEnvT MatchContextMap := do
+def getMatchContext : TranslateEnvT MatchNotEqPatternMap := do
   return (← get).optEnv.matchInContext
 
 
@@ -814,7 +813,10 @@ def mkExpr (a : Expr) (cacheResult := true) : TranslateEnvT Expr := do
 @[always_inline, inline]
 def isGlobalContext : TranslateEnvT Bool := do
   let ⟨_, ⟨_, _, _, _, _, _, _, _, hypothesisContext, matchInContext, _, _, _, _⟩⟩ ← get
-  return hypothesisContext.hypothesisMap.size == 0 && matchInContext.size == 0
+  return hypothesisContext.hypothesisMap.size == 0
+         && matchInContext.size == 0
+         && hypothesisContext.equalityMap.size == 0
+         && hypothesisContext.eqPatternMap.size == 0
 
 /-- Perform the following:
       - When isGlobal

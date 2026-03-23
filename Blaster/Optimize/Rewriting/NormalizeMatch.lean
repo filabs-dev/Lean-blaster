@@ -25,124 +25,6 @@ def getMatchAlts (args : Array Expr) (mInfo : MatchInfo) : TranslateEnvT (Array 
 def isCstLiteral (p : Expr) : Bool :=
   (isNatValue? p).isSome || (isIntValue? p).isSome || (isStrValue? p).isSome
 
-/-- Given a match alternative `alt` and its corresponding effective arguments `altArgs`
-    perform beta reduction such that:
-      - When altArgs.isEmpty
-         - return `getLambdaBody alt` (i.e., no free variables in match pattern)
-      - otherwise
-          - return Expr.beta alt altArgs
--/
-def betaReduceRhs (alt : Expr) (altArgs : Array Expr) : Expr :=
-  if altArgs.size == 0 -- case when there is no free variables in match pattern
-  then getLambdaBody alt
-  else Expr.beta alt altArgs
-
-structure AltArgsCache where
-  /-- Sequence of named pattern and free variables appearing in each match pattern.
-      The order of appearance for named pattern and free variables are preserved.
-  -/
-  patternFreeVars : Array Expr
-  /-- Sequence of named pattern equation appearing in each match pattern.
-      The order of appearance is preserved. This sequence is appended to patternFreeVars
-      is reset once a pattern match for a specific match descriminator has been considered.
-  -/
-  namedPatternEqs : Array Expr
-
-  /-- Number of named pattern encountered in the match patten. -/
-  nbNamedPatterns: Nat
-deriving Inhabited
-
-
-abbrev AltArgsEnv := StateRefT AltArgsCache TranslateEnvT
-
-/-- Adds `fv` to `patternFreeVars` -/
-def updatePatternVars (fv : Expr) : AltArgsEnv Unit := do
-  modify (fun env => { env with patternFreeVars := env.patternFreeVars.push fv})
-
-
-/-- Adds `peq` to `namedPatternEq` -/
-def updatePatternEqs (peq : Expr) : AltArgsEnv Unit := do
-  modify (fun env => {env with namedPatternEqs := env.namedPatternEqs.push peq})
-
-/-- Performs the following actions:
-      - Append patternFreeVars with namedPatternEqs
-      - Increment nbNamedPatterns with namedPatternsEq.size
-      - Reset namedPatternEqs (i.e., set to empty Array)
--/
-def flushPatternEqs : AltArgsEnv Unit := do
-  modify (fun env =>
-           {env with patternFreeVars := env.patternFreeVars ++ env.namedPatternEqs,
-                     namedPatternEqs := .empty,
-                     nbNamedPatterns := env.nbNamedPatterns + env.namedPatternEqs.size
-           })
-
-structure AltArgsResult where
-  /-- Sequence of named pattern labels, named pattern equations and free variables
-      appearing in each match pattern.
-      The order of appearance for named pattern and free variables are preserved.
-      (see function `retrieveAltsArgs`).
-  -/
-  altArgs : Array Expr
-
-  /-- Number of named pattern encountered in the match patten. -/
-  nbNamedPatterns : Nat
-deriving Inhabited
-
-/-- Given a sequence of match pattern `p₁, ..., pₙ` such that each pᵢ may contain named patterns of the form:
-      (namedPattern t₍₁₎₍₁₎ l₍₁₎₍₁₎ (.. (namedPattern t₍₁₎₍ₖ₋₁₎ l₍₁₎₍ₖ₋₁₎ (namedPattern t₍₁₎₍ₖ₎ l₍₁₎₍ₖ₎ e₍₁₎₍ₖ₎ h₍₁₎₍ₖ₎) h₍₁₎₍ₖ₋₁₎) h₍₁₎₍₂₎) h₍₁₎₍₁₎), ...,
-      (namedPattern t₍ₙ₎₍₁₎ l₍ₙ₎₍₁₎ (.. (namedPattern t₍ₙ₎₍ₖ₋₁₎ l₍ₙ₎₍ₖ₋₁₎ (namedPattern t₍ₙ₎₍ₖ₎ l₍ₙ₎₍ₖ₎ e₍ₙ₎₍ₖ₎ h₍ₙ₎₍ₖ₎) h₍ₙ₎₍ₖ₋₁₎) h₍ₙ₎₍₂₎) h₍ₙ₎₍₁₎)
-    with
-     ∀ i ∈ [1..n], ∀ j ∈ [1..k]
-      - t₍ᵢ₎₍ⱼ₎: corresponding to sort type of the named pattern.
-      - l₍ᵢ₎₍ⱼ₎: corresponding to the label of the named pattern.
-      - e₍ᵢ₎₍ⱼ₎: corresponding to the expression of the named pattern that may contain free variables `v₍ᵢ₎₍ⱼ₎₍₁₎, ..., v₍ᵢ₎₍ⱼ₎₍ₘ₎`.
-      - h₍ᵢ₎₍ⱼ₎: corresponding to the equality equation of the named pattern.
-    return the following sequence of free variables
-      #[l₍₁₎₍₁₎, v₍₁₎₍₁₎₍₁₎, ..., v₍₁₎₍₁₎₍ₘ₎, l₍₁₎₍₂₎, v₍₁₎₍₂₎₍₁₎, ..., v₍₁₎₍₂₎₍ₘ₎, ...,
-        l₍₁₎₍ₖ₎, v₍₁₎₍ₖ₎₍₁₎, ..., v₍₁₎₍ₖ₎₍ₘ₎, h₍₁₎₍₁₎, ..., h₍₁₎₍ₖ₎, ...,
-        l₍ₙ₎₍₁₎, v₍ₙ₎₍₁₎₍₁₎, ..., v₍ₙ₎₍₁₎₍ₘ₎, l₍ₙ₎₍₂₎, v₍ₙ₎₍₂₎₍₁₎, ..., v₍ₙ₎₍₂₎₍ₘ₎, ...,
-        l₍ₙ₎₍ₖ₎, v₍ₙ₎₍ₖ₎₍₁₎, ..., v₍ₙ₎₍ₖ₎₍ₘ₎, h₍ₙ₎₍₁₎, ..., h₍ₙ₎₍ₖ₎]
-
-    Trigger an error if at least one `pᵢ` does not correspond to:
-      - A nullary constructor;
-      - A String/Nat literal;
-      - A constructor/function application; or
-      - A named pattern; or
-      - A free variable.
-
-    TODO: change function to pure tail rec call using stack-based approach
--/
-partial def retrieveAltsArgs (lhs : Array Expr) : TranslateEnvT AltArgsResult := do
- let rec visit (e : Expr) : AltArgsEnv Unit := do
-   match e with
-   | Expr.const .. | Expr.lit .. => return ()
-   | Expr.fvar .. => updatePatternVars e
-   | Expr.app .. =>
-      let (f, as) := getAppFnWithArgs e
-      match f with
-      | Expr.const n _ =>
-         match (← getConstEnvInfo n) with
-         | ConstantInfo.ctorInfo info =>
-             -- constructor application
-             let ctorArgs := as[info.numParams:as.size]
-             for h : i in [:ctorArgs.size] do visit ctorArgs[i]
-         | _ =>
-            if n == ``namedPattern then
-              -- add named pattern label to pattern vars list
-              updatePatternVars as[1]!
-              -- add named pattern equation to equation list
-              updatePatternEqs as[3]!
-              visit as[2]!
-            else
-              for h : i in [:as.size] do visit as[i]
-      | _ => throwEnvError "retrieveAltsArgs: const expression expected but got {reprStr f}"
-   | _ => throwEnvError "retrieveAltsArgs: unexpected pattern expression: {reprStr e}"
- let loop : AltArgsEnv Unit :=
-   for h : i in [:lhs.size] do
-     visit lhs[i]
-     flushPatternEqs
- let (_, res) ← loop|>.run default
- return {altArgs := res.patternFreeVars, nbNamedPatterns := res.nbNamedPatterns}
 
 /-- Remove all namedPattern expression in `p` and apply optimizePattern whenever necessary.
     TODO: change function to pure tail rec call using stack-based approach
@@ -507,17 +389,42 @@ def isIntNatPatternExpr (e : Expr) : TranslateEnvT Bool := do
        return (isNatType t || isIntType t)
  | _ => return false
 
+partial def patternHasFVar (p : Expr) : TranslateEnvT Bool := do
+ let rec visit (e : Expr) : TranslateEnvT Bool := do
+   match e with
+   | Expr.fvar .. => return true
+   | Expr.app .. =>
+      let (f, args) := getAppFnWithArgs e
+      match e.getAppFn with
+      | Expr.const n _ =>
+         -- constructor application
+         match (← getConstEnvInfo n) with
+         | ConstantInfo.ctorInfo info =>
+             -- constructor application
+             let args := e.getAppArgs
+             let ctorArgs := args[info.numParams:args.size]
+             for h : i in [:ctorArgs.size] do
+               if ← visit ctorArgs[i] then return true
+             return false
+         | _ =>
+             for h : i in [:args.size] do
+               if ← visit args[i] then return true
+             return false
+      | _ => throwEnvError "retrieveAltsArgs: const expression expected but got {reprStr f}"
+   | _ => return false
+ visit p
+
 /-- Is the accumulator `rewriter` function to be used with `matchExprRewriter` when attempting
     to normalize a `match` expression to `if-then-else` (see `normMatchExpr?`).
     Asssumes that matchType := λ β₁ => ... => βₘ
 -/
 def normMatchExprAux?
   (idx : Nat) (discrs : Array Expr)
-  (lhs : Array Expr) (alt : Expr) (matchType : Expr) (acc : Option Expr) : TranslateEnvT (Option Expr) := do
-  let altArgsRes ← retrieveAltsArgs lhs
+  (lhs : Array Expr) (rhs : Expr) (params : Array Expr)
+  (matchType : Expr) (acc : Option Expr) : TranslateEnvT (Option Expr) := do
   let plhs ← removeNamedPatterns lhs
-  if !(← isItePattern discrs altArgsRes plhs) then return none
-  let rhs := betaReduceRhs alt altArgsRes.altArgs
+  if !(← isItePattern plhs) then return none
+  let rhs := betaLambda rhs params
   if idx == 0 then return some (← mkRhs discrs lhs rhs) -- last pattern
   let some elseExpr := acc | return acc
   mkIte discrs lhs plhs rhs elseExpr
@@ -525,7 +432,7 @@ def normMatchExprAux?
  where
 
    removeNamedPatterns (lhs : Array Expr) : TranslateEnvT (Array Expr) := do
-     let mut plhs := #[]
+     let mut plhs := Array.emptyWithCapacity lhs.size
      for h : i in [:lhs.size] do
        plhs := plhs.push (← removeNamedPatternExpr lhs[i])
      return plhs
@@ -533,16 +440,12 @@ def normMatchExprAux?
    /-- Return `true` only when the "match" normalization condition is satisfied, i.e,:
         - ∀ i ∈ [1..m], ∀ j ∈ [1..n], ( NoFreeVar(p₍ᵢ₎₍ⱼ₎) ∨ p₍ᵢ₎₍ⱼ₎ = v ∨ isIntNatStrCst(p₍ᵢ₎₍ⱼ₎) ∨ Type(eⱼ) ∈ {Nat, Int} )
    -/
-   isItePattern (discrs : Array Expr) (argsResult : AltArgsResult) (plhs : Array Expr) : TranslateEnvT Bool := do
-     if argsResult.altArgs.size == 0 then return true
-     let mut fvarCnt := 0
+   isItePattern (plhs : Array Expr) : TranslateEnvT Bool := do
      for h : i in [:plhs.size] do
-      let p := plhs[i]
-      let e := discrs[i]!
-      if (p.isFVar || (!(isCstLiteral p) && (← isIntNatPatternExpr p)))
-      then fvarCnt := fvarCnt + 1
-     -- filter out named pattern equations and named pattern labels
-     return (argsResult.altArgs.size - (argsResult.nbNamedPatterns * 2) == fvarCnt)
+       let p := plhs[i]
+       if (← patternHasFVar p) && !p.isFVar && !(isCstLiteral p) && !(← isIntNatPatternExpr p)
+       then return false
+     return true
 
    mkRhs (discrs : Array Expr) (lhs : Array Expr) (rhs : Expr) : TranslateEnvT Expr := do
     let mut mrhs := rhs
@@ -596,7 +499,7 @@ def normMatchExprAux?
 @[specialize]
 def matchExprRewriter
     (mInfo : MatchInfo) (args : Array Expr)
-    (rewriter : Nat → Array Expr → Array Expr → Expr → Expr → Option α → TranslateEnvT (Option α)) :
+    (rewriter : Nat → Array Expr → Array Expr → Expr → Array Expr → Expr → Option α → TranslateEnvT (Option α)) :
     TranslateEnvT (Option α) := do
     let discrs := args.extract mInfo.getFirstDiscrPos mInfo.getFirstAltPos
     let rhs := args.extract mInfo.getFirstAltPos mInfo.arity
@@ -611,11 +514,11 @@ def matchExprRewriter
       for i in [:nbAlts] do
         let idx := nbAlts - i - 1
         accExpr ←
-          forallTelescope alts[idx]! fun _xs b => do
+          forallTelescope alts[idx]! fun xs b => do
             let mut lhs := b.getAppArgs
             -- trace[Optimize.normMatch.pattern] "match patterns to optimize {reprStr lhs}"
             -- NOTE: lhs is now implicitly normalized when computing MatchInfo
-            rewriter i discrs lhs rhs[idx]! matchType accExpr
+            rewriter i discrs lhs rhs[idx]! xs matchType accExpr
         unless (accExpr.isSome) do return accExpr -- break if accExpr is still none
       return accExpr
 
