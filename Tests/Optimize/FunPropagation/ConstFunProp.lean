@@ -697,22 +697,22 @@ def beqColorDegree : Color → Color → (Nat → Bool)
 
 -- ∀ (y : Nat) (x z : Color), beqColorDegree z (Color.blue x) y ===>
 -- ∀ (y : Nat) (x z : Color),
---  beqColor.match_1 (fun (_ : Color) (_ : Color) => Prop) z (.blue x)
---   (fun (n : Color) (m : Color) => ¬ 0 = y → true = beqColor n m)
---   (fun (n : Color) (m : Color) => ¬ 0 = y → true = beqColor n m)
---   (fun (_ : Unit) => True)
---   (fun (_ : Unit) => True)
---   (fun (_ : Color) (_ : Color) => False)
+--  match z, (Color.blue x) with
+--  | .red c1, .red c2 => ¬ 0 = y → true = beqColor c1 c2
+--  | .blue c1, .blue _ => ¬ 0 = y → true = beqColor c1 x
+--  | .transparent, .transparent => True
+--  | .black, .black => True
+--  | _, _ => False
 -- NOTE: Test cases to ensure that match returning function are properly handled
 #testOptimize [ "MatchOverFun_4" ] (norm-result: 1)
   ∀ (y : Nat) (x z : Color), beqColorDegree z (Color.blue x) y ===>
   ∀ (y : Nat) (x z : Color),
-    beqColor.match_1 (fun (_ : Color) (_ : Color) => Prop) z (.blue x)
-     (fun (n : Color) (m : Color) => ¬ 0 = y → true = beqColor n m)
-     (fun (n : Color) (m : Color) => ¬ 0 = y → true = beqColor n m)
-     (fun (_ : Unit) => True)
-     (fun (_ : Unit) => True)
-     (fun (_ : Color) (_ : Color) => False)
+    match z, (Color.blue x) with
+    | .red c1, .red c2 => ¬ 0 = y → true = beqColor c1 c2
+    | .blue c1, .blue _ => ¬ 0 = y → true = beqColor c1 x
+    | .transparent, .transparent => True
+    | .black, .black => True
+    | _, _ => False
 
 
 def colorToList (c : Color) (w x y z : α) : List α :=

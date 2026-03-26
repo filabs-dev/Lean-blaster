@@ -225,17 +225,17 @@ def discrAbstractInversedTwo (x : List α) (y : Option α) : Bool :=
 #testOptimize [ "MatchStructEqUnchanged_3" ]
   ∀ (α : Type) (x : List α) (y : Option α), discrAbstractTwo x y ≠ discrAbstractInversedTwo x y ===>
   ∀ (α : Type) (x : List α) (y : Option α),
-    ¬  ( discrAbstractInversedTwo.match_1 (fun (_ : List α) (_ : Option α) => Prop) x y
-         (fun (_ : List α) =>
-           ( discrAbstractTwo.match_1 (fun (_ : List α) (_ : Option α) => Prop) x y
-             (fun (_ : α) => False)
-             (fun (_ : List α) => True)
-             (fun (_ : List α) (_ : Option α) => False)))
-         (fun (_ : α) => True)
-         (fun (_ : List α) (_ : Option α) =>
-           ( discrAbstractTwo.match_1 (fun (_ : List α) (_ : Option α) => Prop) x y
-             (fun (_ : α) => True)
-             (fun (_ : List α) => False)
-             (fun (_ : List α) (_ : Option α) => True))))
+   ¬  ( discrAbstractInversedTwo.match_1 (fun (_ : List α) (_ : Option α) => Prop) x y
+        (fun (_ : List α) =>
+          ( discrAbstractTwo.match_1 (fun (_ : List α) (_ : Option α) => Prop) x y
+            (fun (_ : α) => False)
+            (fun (_ : List α) => True)
+            (fun (_ : List α) (_ : Option α) => False)))
+        (fun (_ : α) => True)
+        (fun (_ : List α) (_ : Option α) =>
+          ( discrAbstractTwo.match_1 (fun (_ : List α) (_ : Option α) => Prop) x y
+            (fun (_ : α) => True)
+            (fun (_ : List α) => False)
+            (fun (_ : List α) (_ : Option α) => True))))
 
 end Tests.StructEqMatch

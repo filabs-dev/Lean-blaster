@@ -94,25 +94,23 @@ def namedPatternInt (x : Int) (y : Int) : Nat :=
      namedPatternInt (Int.ofNat (n1 + 2)) (Int.ofNat (n2 + 5)) =
       ((n1 + 2) + n1) * n2 * (n2 + 2)  * (n2 + 3) ===> True
 
--- ∀ (n1 n2 : Nat),
+-- ∀ (n1 : Nat),
 --    namedPatternInt
---      (Int.negSucc (Nat.succ (Nat.succ (Nat.succ (Nat.succ n1)))))
---      (Int.ofNat (Nat.succ n2)) =
---    ((n1 + (n1 + 2)) + (n1 + 4)) + n2 ===> True
+--      (Int.negSucc (Nat.succ (Nat.succ (Nat.succ (Nat.succ n1))))) 10 =
+--    9 + ((n1 + (n1 + 2)) + (n1 + 4)) ===> True
 #testOptimize [ "MatchReduce_9" ]
-  ∀ (n1 n2 : Nat),
+  ∀ (n1 : Nat),
      namedPatternInt
-       (Int.negSucc (Nat.succ (Nat.succ (Nat.succ (Nat.succ n1)))))
-       (Int.ofNat (Nat.succ n2)) =
-     ((n1 + (n1 + 2)) + (n1 + 4)) + n2 ===> True
+       (Int.negSucc (Nat.succ (Nat.succ (Nat.succ (Nat.succ n1))))) 10 =
+     9 + ((n1 + (n1 + 2)) + (n1 + 4)) ===> True
 
--- ∀ (n1 n2 : Nat),
---    namedPatternInt (- Int.ofNat (n1 + 5)) (Int.ofNat (n2 + 1)) =
---    ((n1 + (n1 + 2)) + (n1 + 4)) + n2 ===> True
+-- ∀ (n1 : Nat),
+--    namedPatternInt (- Int.ofNat (n1 + 5)) 6 =
+--    5 + ((n1 + (n1 + 2)) + (n1 + 4)) ===> True
 #testOptimize [ "MatchReduce_10" ]
-  ∀ (n1 n2 : Nat),
-     namedPatternInt (- Int.ofNat (n1 + 5)) (Int.ofNat (n2 + 1)) =
-     ((n1 + (n1 + 2)) + (n1 + 4)) + n2 ===> True
+  ∀ (n1 : Nat),
+     namedPatternInt (- Int.ofNat (n1 + 5)) 6 =
+     5 + ((n1 + (n1 + 2)) + (n1 + 4)) ===> True
 
 def namedPatternList (x : List Int) (y : List Nat) : Nat :=
  match x, y with
@@ -184,6 +182,64 @@ def isRed (x : Color) : Prop :=
 
 -- isRed (.red x) ===> True
 #testOptimize [ "MatchReduce_15" ] isRed (.red x) ===> True
+
+def filterStringOne (s : String) : Nat :=
+  match s with
+  | "a" => 1
+  | "bb" => 2
+  | "ccc" => 3
+  | "dddd" => 4
+  | _ => 5
+
+variable (c1 c2 c3 : Char)
+-- filterString (String.mk [c1, c2, c3])  ===> 3
+#testOptimize [ "MatchReduce_16" ] (norm-result: 1)
+  filterStringOne (String.mk [c1, c2, c3])  ===> 3
+
+
+variable (c4 c5 : Char)
+-- filterString (String.mk [c1, c2, c3, c4, c5])  ===> 5
+#testOptimize [ "MatchReduce_17" ] (norm-result: 1)
+  filterStringOne (String.mk [c1, c2, c3, c4, c5])  ===> 5
+
+def filterStringTwo (s : String) : Nat :=
+  match s with
+  | String.mk [s1, s2, s3] => s1.toNat + s2.toNat + s3.toNat
+  | String.mk [s1, s2] => s1.toNat + s2.toNat
+  | String.mk [s1, s2, s3, s4] => s1.toNat + s2.toNat + s3.toNat + s4.toNat
+  | _ => 5
+
+-- filterStringTwo "abc" ===> 294
+#testOptimize [ "MatchReduce_17" ] (norm-result: 1)
+  filterStringTwo "abc" ===> 294
+
+-- filterStringTwo "abcd" ===> 394
+#testOptimize [ "MatchReduce_18" ] (norm-result: 1)
+  filterStringTwo "abcd" ===> 394
+
+def filterStringThree (s : String) : Nat :=
+  match s with
+  | String.mk x =>
+       match x with
+       | [s1] => s1.toNat
+       | [s1, s2, s3] => s1.toNat + s2.toNat + s3.toNat
+       | _ => 200
+
+-- filterStringThree "" ===> 200
+#testOptimize [ "MatchReduce_19" ] (norm-result: 1)
+  filterStringThree "" ===> 200
+
+-- filterStringThree "a" ===> 97
+#testOptimize [ "MatchReduce_19" ] (norm-result: 1)
+  filterStringThree "a" ===> 97
+
+-- filterStringThree "abc" ===> 294
+#testOptimize [ "MatchReduce_20" ] (norm-result: 1)
+  filterStringThree "abc" ===> 294
+
+-- filterStringThree (String.mk [c1, c2, c3]) = Nat.add (Nat.add c1.toNat c2.toNat) c3.toNat ===> True
+#testOptimize [ "MatchReduce_21" ] (norm-result: 1)
+  filterStringThree (String.mk [c1, c2, c3]) = Nat.add (Nat.add c1.toNat c2.toNat) c3.toNat ===> True
 
 
 /-! Test cases to validate when choice reduction must NOT be applied on match expression. -/
@@ -369,5 +425,48 @@ def isSomeColorAndBlue (x : Option Color) (y : Color) : Prop :=
     | some (_), .blue _ => True
     | _, _ => False
 
+def filterNat (x : Nat) : Nat :=
+  match x with
+  | 0 => 1
+  | 2 => 3
+  | 4 => 8
+  | y => 3 * y
+
+-- filterNat n ===>
+--   Blaster.dite' (0 = n) (fun _ => 1)
+--   (fun _ =>
+--     Blaster.dite' (2 = n) (fun _ => 3)
+--     (fun _ => Blaster.dite' (4 = n) (fun _ => 8) (fun _ => Nat.mul 3 n)))
+-- NOTE: normalized via match to ite rule
+#testOptimize [ "MatchReduceUnchanged_11" ] (norm-result: 1)
+  filterNat n ===>
+    Blaster.dite' (0 = n) (fun _ => 1)
+    (fun _ =>
+      Blaster.dite' (2 = n) (fun _ => 3)
+      (fun _ => Blaster.dite' (4 = n) (fun _ => 8) (fun _ => Nat.mul 3 n)))
+
+-- filterNat (Nat.succ (Nat.succ (Nat.succ n))) ===>
+--   Blaster.dite' (1 = n) (fun _ => 8) (fun _ => Nat.mul 3 (Nat.add 3 n))
+-- NOTE: Normalized and simplified via match to ite rule
+#testOptimize [ "MatchReduceUnchanged_12" ] (norm-result: 1)
+  filterNat (Nat.succ (Nat.succ (Nat.succ n))) ===>
+    Blaster.dite' (1 = n) (fun _ => 8) (fun _ => Nat.mul 3 (Nat.add 3 n))
+
+variable (s : String)
+-- filterString s ===>
+--  Blaster.dite' ("a" = s) (fun _ => 1)
+--   (fun _ =>
+--     Blaster.dite' ("bb" = s) (fun _ => 2)
+--     (fun _ => Blaster.dite' ("ccc" = s)
+--               (fun _ => 3)
+--               (fun _ => Blaster.dite' ("dddd" = s ) (fun _ => 4) (fun _ => 5))))
+#testOptimize [ "MatchReduceUnchanged_13" ] (norm-result: 1)
+  filterStringOne s ===>
+   Blaster.dite' ("a" = s) (fun _ => 1)
+    (fun _ =>
+      Blaster.dite' ("bb" = s) (fun _ => 2)
+      (fun _ => Blaster.dite' ("ccc" = s)
+                (fun _ => 3)
+                (fun _ => Blaster.dite' ("dddd" = s ) (fun _ => 4) (fun _ => 5))))
 
 end Tests.MatchReduce

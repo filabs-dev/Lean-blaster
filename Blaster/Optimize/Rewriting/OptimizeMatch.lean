@@ -118,7 +118,55 @@ partial def isPatternMatch (lhs : Expr) (rhs : Expr) : TranslateEnvT MatchResult
  if exprEq lhs rhs then return .UnifyMatch
  else
   match lhs, rhs with
+  | Expr.mvar v, _ =>
+      -- assign mvar with rhs
+      v.assign rhs
+      return .UnifyMatch
+
+  | Expr.app (Expr.app (Expr.app (Expr.app (Expr.const ``namedPattern _) _t) pn) pe) _ph, _ =>
+       -- assigning named pattern mvars
+       pn.mvarId!.assign (getNamedPatternExpr pe)
+       isPatternMatch pe rhs
+
   | Expr.lit l1, Expr.lit l2 => if l1 == l2 then return .UnifyMatch else return .NoMatch
+
+  | Expr.lit (Literal.natVal n1), _ =>
+       match rhs with
+       | Expr.app (Expr.app (Expr.const ``Nat.add _) (Expr.lit (Literal.natVal n2))) _pn  =>
+           if n1 < n2 then return .NoMatch
+           else return .PotentialMatch
+       | _ => return .PotentialMatch -- rhs is an expression
+
+  | _, Expr.lit (Literal.natVal n2) =>
+       match lhs with
+       | Expr.app (Expr.app (Expr.const ``Nat.add _) (Expr.lit (Literal.natVal n1))) pn =>
+           if n2 < n1 then return .NoMatch
+           else isPatternMatch pn (mkRawNatLit (Nat.sub n2 n1))
+       | _ => throwEnvError "isPatternMatch: Nat constructor expected but got {reprStr lhs}"
+
+  | Expr.app (Expr.app p@(Expr.const ``Nat.add _) (Expr.lit (Literal.natVal n1))) pn,
+    Expr.app (Expr.app (Expr.const ``Nat.add _) (Expr.lit (Literal.natVal n2))) e =>
+      if n1 ≤ n2 then
+        isPatternMatch pn (mkApp2 p (mkRawNatLit (Nat.sub n2 n1)) e)
+      else return .NoMatch
+
+  | Expr.app (Expr.const ``Int.ofNat _) _, Expr.app (Expr.const ``Int.neg _) (Expr.app (Expr.const ``Int.ofNat _) _)
+  | Expr.app (Expr.const ``Int.neg _) (Expr.app (Expr.const ``Int.ofNat _) _), Expr.app (Expr.const ``Int.ofNat _) _ =>
+      return .NoMatch
+
+  | Expr.app (Expr.const ``Int.negSucc _) n1, Expr.app (Expr.const ``Int.neg _) (Expr.app (Expr.const ``Int.ofNat _) n2)
+  | Expr.app (Expr.const ``Int.neg _) (Expr.app (Expr.const ``Int.ofNat _) n1), Expr.app (Expr.const ``Int.negSucc _) n2 =>
+      isPatternMatch n1 n2
+
+  | _, Expr.lit (Literal.strVal _) =>
+       match lhs.getAppFn with
+       | Expr.const ``String.mk _ => isPatternMatch lhs rhs.toCtorIfLit
+       | _ => throwEnvError "isPatternMatch: String constructor expected but got {reprStr lhs}"
+
+  | Expr.lit (Literal.strVal _), _ =>
+        match rhs.getAppFn with
+        | Expr.const ``String.mk _ => isPatternMatch lhs.toCtorIfLit rhs
+        | _ => return .PotentialMatch -- case when rhs is an expression
 
   | Expr.fvar fv1, Expr.fvar fv2 =>
         -- NOTE: fvar in pattern match may correspond to polymorphic types
@@ -126,38 +174,16 @@ partial def isPatternMatch (lhs : Expr) (rhs : Expr) : TranslateEnvT MatchResult
 
   | Expr.const n1 _, Expr.const n2 _ =>
       if n1 == n2 then return .UnifyMatch
-      else if (← isCtorName n1) && !(← isCtorName n2) then return .PotentialMatch -- case when rhs is an expression/axiom/globale variable
+      else if (← isCtorName n1) && !(← isCtorName n2) then return .PotentialMatch -- case when rhs is an expression
       else return .NoMatch
 
   | Expr.const .., _ =>
-      match rhs.getAppFn' with
+      match rhs.getAppFn with
       | Expr.const n2 _ =>
          if !(← isCtorName n2)
          then return .PotentialMatch -- case when rhs is an expression
          else return .NoMatch
-      | _ => return .PotentialMatch -- case when rhs is an fvar/mvar/axiom/globale variable
-
-  | Expr.mvar v, _ =>
-      -- assign mvar with rhs
-      v.assign rhs
-      return .UnifyMatch
-
-  | _, Expr.lit (Literal.strVal _) => isPatternMatch lhs (rhs.toCtorIfLit)
-
-  | Expr.app (Expr.app (Expr.app (Expr.app (Expr.const ``namedPattern _) _t) pn) pe) _ph, _ =>
-       -- assigning named pattern mvars
-       pn.mvarId!.assign (getNamedPatternExpr pe)
-       isPatternMatch pe rhs
-
-  | Expr.app (Expr.app (Expr.const ``Nat.add _) (Expr.lit (Literal.natVal n1))) pn, Expr.lit (Literal.natVal n2) =>
-       if n2 < n1 then return .NoMatch
-       else isPatternMatch pn (mkRawNatLit (Nat.sub n2 n1))
-
-  | Expr.app (Expr.app p@(Expr.const ``Nat.add _) (Expr.lit (Literal.natVal n1))) pn,
-    Expr.app (Expr.app (Expr.const ``Nat.add _) (Expr.lit (Literal.natVal n2))) e =>
-      if n1 ≤ n2 then
-        isPatternMatch pn (mkApp2 p (mkRawNatLit (Nat.sub n2 n1)) e)
-      else return .NoMatch
+      | _ => return .PotentialMatch -- case when rhs is an expression
 
   | Expr.app f1 a1, Expr.app f2 a2 =>
        match ← isPatternMatch f1 f2 with
@@ -168,7 +194,7 @@ partial def isPatternMatch (lhs : Expr) (rhs : Expr) : TranslateEnvT MatchResult
       match rhs with
       | Expr.const n2 _ =>
            if !(← isCtorName n2)
-           then return .PotentialMatch -- case when rhs is an expression/axiom/globale variable
+           then return .PotentialMatch -- case when rhs is an expression
            else return .NoMatch
       | Expr.fvar _
       | Expr.mvar _ => return .PotentialMatch
@@ -422,19 +448,162 @@ partial def addNamedPatternToEqualityMap
        addNamedPatternToEqualityMap a equalityMap eqPatternMap
   | _ => return (equalityMap, eqPatternMap)
 
-def updateEqMap
-  (lhs : Expr) (rhs : Expr) (d_type : Expr)
-  (equalityMap : EqualityMap) (eqPatternMap : EqPatternMap) : TranslateEnvT (EqualityMap × EqPatternMap) := do
-  let lhs' := getNamedPatternExpr lhs
-  if !lhs'.isFVar then
-    if ← isCtorExpr rhs.getAppFn
-    then addNamedPatternToEqualityMap lhs equalityMap eqPatternMap
-    else if d_type.isApp then
-       -- we can't replace discriminator with a ctor of a parametric inductive data type
-       -- otherwise, lean will generate an error
-       addNamedPatternToEqualityMap lhs equalityMap (eqPatternMap.insert rhs lhs')
-    else addNamedPatternToEqualityMap lhs (equalityMap.insert rhs ⟨lhs', true⟩) eqPatternMap
-  else return (equalityMap.insert lhs' ⟨rhs, false⟩, eqPatternMap)
+structure UpdateEqMapResult where
+  equalityMap : EqualityMap
+  eqPatternMap : EqPatternMap
+  unify : Bool
+
+@[always_inline, inline]
+partial def updateEqMap
+  (lhs : Expr) (rhs : Expr) (equalityMap : EqualityMap) (eqPatternMap : EqPatternMap) : TranslateEnvT UpdateEqMapResult := do
+  let rec visit
+    (lhs : Expr) (rhs : Expr) (equalityMap : EqualityMap) (eqPatternMap : EqPatternMap) :
+    TranslateEnvT UpdateEqMapResult := do
+    match lhs, rhs with
+    | Expr.app (Expr.app (Expr.app (Expr.app (Expr.const ``namedPattern _) t) pn) pe) _ph, _ =>
+       let pe' := getNamedPatternExpr pe
+       if pe'.isApp || pe'.isLit || !t.isApp
+       then visit pe rhs (equalityMap.insert pn ⟨pe', true⟩) eqPatternMap
+       else
+         -- NOTE: we can't replace discriminator with a nullary ctor of a parametric inductive data type
+         -- otherwise, lean will generate an error when parameter type is still polymorphic
+         visit pe rhs equalityMap (eqPatternMap.insert pn pe')
+
+    | Expr.lit _, Expr.lit _ =>
+         if exprEq lhs rhs
+         then return ⟨equalityMap, eqPatternMap, true⟩
+         else return ⟨equalityMap, eqPatternMap, false⟩
+
+    | Expr.fvar _, Expr.fvar _ =>
+        let decl ← getFVarLocalDecl lhs
+        if decl.type.isType then -- polymorphic type case
+          return ⟨equalityMap, eqPatternMap, true⟩
+        else return ⟨equalityMap.insert lhs ⟨rhs, false⟩, eqPatternMap, true⟩
+
+    | Expr.fvar _, _ =>
+        match rhs with
+        | Expr.lit _
+        | Expr.app (Expr.app (Expr.const ``Nat.add _) (Expr.lit (Literal.natVal _))) _ =>
+              return ⟨equalityMap.insert lhs ⟨rhs, false⟩, eqPatternMap, true⟩
+        | _ =>
+          match rhs.getAppFn with
+          | Expr.const n _ =>
+              let decl ← getFVarLocalDecl lhs
+              if ← isCtorName n then
+                 if rhs.getAppNumArgs == 0 && decl.type.isApp then
+                   -- NOTE: we can't replace discriminator with a nullary ctor of a parametric inductive data type
+                   -- otherwise, lean will generate an error when parameter type is still polymorphic
+                   return ⟨equalityMap, (eqPatternMap.insert lhs rhs), true⟩
+                 else return ⟨equalityMap.insert lhs ⟨rhs, false⟩, eqPatternMap, true⟩
+              else return ⟨equalityMap, eqPatternMap, true⟩
+          | _ => return ⟨equalityMap, eqPatternMap, true⟩
+
+    | _, Expr.fvar _ =>
+        let lhs' := getNamedPatternExpr lhs
+        let (equalityMap, eqPatternMap) ← addNamedPatternToEqualityMap lhs equalityMap eqPatternMap
+        match lhs'.getAppFn with
+        | Expr.const n _ =>
+           let decl ← getFVarLocalDecl rhs
+           if ← isCtorName n then
+              if lhs'.getAppNumArgs == 0 && decl.type.isApp then
+                -- NOTE: we can't replace discriminator with a nullary ctor of a parametric inductive data type
+                -- otherwise, lean will generate an error when parameter type is still polymorphic
+                return ⟨equalityMap, eqPatternMap.insert rhs lhs', true⟩
+              else return ⟨equalityMap.insert rhs ⟨lhs', true⟩, eqPatternMap, true⟩
+           else return ⟨equalityMap, eqPatternMap, true⟩
+        | _ => return ⟨equalityMap.insert rhs ⟨lhs', true⟩, eqPatternMap, true⟩
+
+    | Expr.lit (Literal.natVal n1), _ =>
+       match rhs with
+       | Expr.app (Expr.app (Expr.const ``Nat.add _) (Expr.lit (Literal.natVal n2))) pn =>
+           if n1 < n2 then return ⟨equalityMap, eqPatternMap, false⟩
+           else return ⟨equalityMap.insert pn ⟨← mkNatLitExpr (Nat.sub n1 n2), false⟩, eqPatternMap, true⟩
+       | _ => return ⟨equalityMap.insert rhs ⟨lhs, false⟩, eqPatternMap, true⟩ -- case when rhs is an expression
+
+    | _, Expr.lit (Literal.natVal n2) =>
+       match lhs with
+       | Expr.app (Expr.app (Expr.const ``Nat.add _) (Expr.lit (Literal.natVal n1))) pn =>
+           if n2 < n1 then
+             let (equalityMap, eqPatternMap) ← addNamedPatternToEqualityMap pn equalityMap eqPatternMap
+             return ⟨equalityMap, eqPatternMap, false⟩
+           else visit pn (← mkNatLitExpr (Nat.sub n2 n1)) equalityMap eqPatternMap
+       | _ => throwEnvError "updateEqMap: Nat constructor expected but got {reprStr lhs}"
+
+    | Expr.app (Expr.app op@(Expr.const ``Nat.add _) (Expr.lit (Literal.natVal n1))) pn,
+      Expr.app (Expr.app (Expr.const ``Nat.add _) (Expr.lit (Literal.natVal n2))) e =>
+        if n1 ≤ n2 then
+          visit pn (← mkExpr $ mkApp2 op (← mkNatLitExpr (Nat.sub n2 n1)) e) equalityMap eqPatternMap
+        else
+          let (equalityMap, eqPatternMap) ← addNamedPatternToEqualityMap pn equalityMap eqPatternMap
+          return ⟨equalityMap, eqPatternMap, false⟩
+
+    | Expr.app (Expr.const ``Int.ofNat _) _, Expr.app (Expr.const ``Int.neg _) (Expr.app (Expr.const ``Int.ofNat _) _)
+    | Expr.app (Expr.const ``Int.neg _) (Expr.app (Expr.const ``Int.ofNat _) _), Expr.app (Expr.const ``Int.ofNat _) _ =>
+        return ⟨equalityMap, eqPatternMap, false⟩
+
+    | Expr.app (Expr.const ``Int.negSucc _) n1, Expr.app (Expr.const ``Int.neg _) (Expr.app (Expr.const ``Int.ofNat _) n2)
+    | Expr.app (Expr.const ``Int.neg _) (Expr.app (Expr.const ``Int.ofNat _) n1), Expr.app (Expr.const ``Int.negSucc _) n2 =>
+         visit n1 n2 equalityMap eqPatternMap
+
+    | _, Expr.lit (Literal.strVal _) =>
+       match lhs.getAppFn with
+       | Expr.const ``String.mk _ => visit lhs rhs.toCtorIfLit equalityMap eqPatternMap
+       | _ => throwEnvError "updateEqMap: String constructor expected but got {reprStr lhs}"
+
+    | Expr.lit (Literal.strVal _), _ =>
+        match rhs.getAppFn with
+        | Expr.const ``String.mk _ => visit lhs.toCtorIfLit rhs equalityMap eqPatternMap
+        | _ => return ⟨equalityMap.insert rhs ⟨lhs, false⟩, eqPatternMap, true⟩ -- case when rhs is an expression
+
+    | Expr.const n1 _, Expr.const n2 _ =>
+         if exprEq lhs rhs then return ⟨equalityMap, eqPatternMap, true⟩
+         else if (← isCtorName n1) && !(← isCtorName n2) then
+           return ⟨equalityMap.insert rhs ⟨lhs, false⟩, eqPatternMap, true⟩ -- case when rhs is an expression
+         else return ⟨equalityMap, eqPatternMap, false⟩
+
+    | Expr.const .., _ =>
+          match rhs.getAppFn with
+          | Expr.const n2 _ =>
+             if !(← isCtorName n2)
+             then return ⟨equalityMap.insert rhs ⟨lhs, false⟩, eqPatternMap, true⟩ -- case when rhs is an expression
+             else return ⟨equalityMap, eqPatternMap, false⟩
+          | _ => return ⟨equalityMap.insert rhs ⟨lhs, false⟩, eqPatternMap, true⟩ -- case when rhs is an expression
+
+    | Expr.app f1 a1, Expr.app f2 a2 =>
+        match (getNamedPatternExpr f1).getAppFn, f2.getAppFn with
+        | c1@(Expr.const n1 _), c2@(Expr.const n2 _) =>
+            if exprEq c1 c2 then
+              let ⟨equalityMap, eqPatternMap, unify⟩ ← visit f1 f2 equalityMap eqPatternMap
+              if unify then
+                visit a1 a2 equalityMap eqPatternMap
+              else
+                let (equalityMap, eqPatternMap) ← addNamedPatternToEqualityMap lhs equalityMap eqPatternMap
+                return ⟨equalityMap, eqPatternMap, false⟩
+            else
+              let (equalityMap, eqPatternMap) ← addNamedPatternToEqualityMap lhs equalityMap eqPatternMap
+              if (← isCtorName n1) && !(← isCtorName n2)
+              then return ⟨equalityMap.insert rhs ⟨lhs, false⟩, eqPatternMap, true⟩ -- case when rhs is an expression
+              else return ⟨equalityMap, eqPatternMap, false⟩
+        | Expr.const .., _ =>
+             return ⟨equalityMap.insert rhs ⟨getNamedPatternExpr lhs, false⟩, eqPatternMap, true⟩ -- case when rhs is an expression
+        |_, _ => throwEnvError "updateEqMap: constr constructor expected for pattern got {reprStr lhs}"
+
+    | Expr.app .., _ =>
+        let lhs' := getNamedPatternExpr lhs
+        let (equalityMap, eqPatternMap) ← addNamedPatternToEqualityMap lhs equalityMap eqPatternMap
+        match rhs with
+        | Expr.const n2 _ =>
+            if !(← isCtorName n2)
+            then return ⟨equalityMap.insert rhs ⟨lhs', true⟩, eqPatternMap, true⟩ -- case when rhs is an expression
+            else return ⟨equalityMap, eqPatternMap, false⟩
+        | Expr.fvar _ => return ⟨equalityMap.insert rhs ⟨lhs', true⟩, eqPatternMap, true⟩
+        | _ => return ⟨equalityMap, eqPatternMap, false⟩
+
+    | _, _ =>
+        let (equalityMap, eqPatternMap) ← addNamedPatternToEqualityMap lhs equalityMap eqPatternMap
+        return ⟨equalityMap, eqPatternMap, false⟩
+  visit lhs rhs equalityMap eqPatternMap
+
 
 /-- Given match info `mInfo` and `args` the arguments of a match expression of the form:
       match₁ e₁, ..., eₙ with
@@ -462,7 +631,6 @@ def optimizeMatchAlt
  let ⟨hypothesisMap, equalityMap, eqPatternMap⟩ := (← get).optEnv.hypothesisContext
  let nbEquality := equalityMap.size
  let nbEqPatternMap := eqPatternMap.size
- let discrsType := getLambdaBinderTypes args[mInfo.getFirstDiscrPos - 1]!
  forallTelescope alts[currIdx]! fun xs b => do
    let lhs := b.getAppArgs
    let body := betaLambda rhs xs
@@ -471,7 +639,7 @@ def optimizeMatchAlt
    for j in mInfo.getDiscrRange do
      let idxLhs := j - mInfo.getFirstDiscrPos
      let pattern := lhs[idxLhs]!
-     (equalityMap, eqPatternMap) ← updateEqMap lhs[idxLhs]! args[j]! discrsType[idxLhs]! equalityMap eqPatternMap
+     ⟨equalityMap, eqPatternMap, _⟩ ← updateEqMap lhs[idxLhs]! args[j]! equalityMap eqPatternMap
    let hopt := if equalityMap.size != nbEquality || eqPatternMap.size != nbEqPatternMap
                then some ⟨hypothesisMap, equalityMap, eqPatternMap⟩ else none
    let matchCtx ← mkMatchStackContext mcontext hopt

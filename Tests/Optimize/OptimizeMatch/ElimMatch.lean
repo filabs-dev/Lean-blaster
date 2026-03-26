@@ -198,4 +198,95 @@ variable (m : Int)
                                 | .blue _ => 2
                                 | .red _ => 3)
 
+-- toColorDegreeTwo (.red x) ===>
+--   match (Color.red x) with
+--   | .red .black => 7
+--   | .red .transparent => 8
+--   | .red _p@(.blue _) => 7
+--   | .red _p@(.red _) => 10
+--   | .blue .black  => 13
+--   | .blue (.red _p@(.blue _)) => 200
+--   | .black => 3
+--   | .transparent => 3
+--   | _ => 3
+#testOptimize [ "ElimMatch_6" ] (norm-result: 1)
+  toColorDegreeTwo (.red x) ===>
+    match (Color.red x) with
+    | .red .black => 7
+    | .red .transparent => 8
+    | .red _p@(.blue _) => 7
+    | .red _p@(.red _) => 10
+    | .blue .black  => 13
+    | .blue (.red _p@(.blue _)) => 200
+    | .black => 3
+    | .transparent => 3
+    | _ => 3
+
+
+def toColorDegreeSix (x : Color) (n : Nat) : Nat :=
+  match x, n with
+  | .red .black, Nat.succ Nat.zero => 1 + 2 * colorRank x
+  | .red .transparent, Nat.succ y => 2 + y * colorRank x
+  | .red p@(.blue (.blue b)), Nat.succ (Nat.succ y) => y + colorRank b + 2 * colorRank p
+  | .red p@(.blue (.red r)), Nat.succ (Nat.succ (Nat.succ y))  => y + colorRank r * colorRank p
+  | .red p@(.blue b), Nat.zero => 3 + colorRank b + 2 * colorRank p
+  | y, z => z + colorRank y
+
+-- toColorDegreeSix (.red (.blue (.blue (.red x)))) n ===>
+--  match (Color.red (Color.blue (Color.blue (Color.red x)))), n with
+--  | .red .black, Nat.succ Nat.zero => 7
+--  | .red .transparent, Nat.succ y => Nat.add 2 (Nat.mul 3 y)
+--  | .red _p@(.blue (.blue _)), Nat.succ (Nat.succ y) => Nat.add 7 y
+--  | .red _p@(.blue (.red r)), Nat.succ (Nat.succ (Nat.succ y))  =>
+--     Nat.add y ( Tests.ElimMatch.colorRank.match_1 (fun _ : Color => Nat) r
+--                 (fun _ => 0)
+--                 (fun _ => 2)
+--                 (fun _ => 4)
+--                 (fun _ => 6) )
+--  | .red _p@(.blue _), Nat.zero => 9
+--  | _, _ => Nat.add 3 n
+#testOptimize [ "ElimMatch_7" ] (norm-result: 1)
+  toColorDegreeSix (.red (.blue (.blue (.red x)))) n ===>
+    match (Color.red (Color.blue (Color.blue (Color.red x)))), n with
+    | .red .black, Nat.succ Nat.zero => 7
+    | .red .transparent, Nat.succ y => Nat.add 2 (Nat.mul 3 y)
+    | .red _p@(.blue (.blue _)), Nat.succ (Nat.succ y) => Nat.add 7 y
+    | .red _p@(.blue (.red r)), Nat.succ (Nat.succ (Nat.succ y))  =>
+       Nat.add y ( Tests.ElimMatch.colorRank.match_1 (fun _ : Color => Nat) r
+                   (fun _ => 0)
+                   (fun _ => 2)
+                   (fun _ => 4)
+                   (fun _ => 6) )
+    | .red _p@(.blue _), Nat.zero => 9
+    | _, _ => Nat.add 3 n
+
+
+def toColorDegreeSeven (x : Color) : Nat :=
+  match (Color.red x) with
+  | .red .black => 1 + 2 * colorRank x
+  | .red .transparent => 2 * colorRank x
+  | .red (.blue p@(.blue _)) => colorRank x + 2 * colorRank p
+  | .red (.blue p@(.red _)) => colorRank p * colorRank x
+  | .red (.red (.blue p@(.red _))) => colorRank x * 3 + colorRank p
+  | y' => colorRank y'
+
+
+-- toColorDegreeSeven x ===>
+--   match (Color.red x) with
+--   | .red .black => 1
+--   | .red .transparent => 2
+--   | .red (.blue _p@(.blue _)) => 6
+--   | .red (.blue _p@(.red _)) => 6
+--   | .red (.red (.blue _p@(.red _))) => 12
+--   | _ => 3
+#testOptimize [ "ElimMatch_8" ] (norm-result: 1)
+  toColorDegreeSeven x ===>
+    match (Color.red x) with
+    | .red .black => 1
+    | .red .transparent => 2
+    | .red (.blue _p@(.blue _)) => 6
+    | .red (.blue _p@(.red _)) => 6
+    | .red (.red (.blue _p@(.red _))) => 12
+    | _ => 3
+
 end Tests.ElimMatch
