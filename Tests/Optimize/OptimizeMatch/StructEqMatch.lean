@@ -227,7 +227,7 @@ def discrAbstractInversedTwo (x : List α) (y : Option α) : Bool :=
   ∀ (α : Type) (x : List α) (y : Option α),
    ¬  ( discrAbstractInversedTwo.match_1 (fun (_ : List α) (_ : Option α) => Prop) x y
         (fun (_ : List α) =>
-          ( discrAbstractTwo.match_1 (fun (_ : List α) (_ : Option α) => Prop) x y
+          ( discrAbstractTwo.match_1 (fun (_ : List α) (_ : Option α) => Prop) x none
             (fun (_ : α) => False)
             (fun (_ : List α) => True)
             (fun (_ : List α) (_ : Option α) => False)))

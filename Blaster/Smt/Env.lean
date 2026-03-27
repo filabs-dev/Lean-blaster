@@ -655,6 +655,7 @@ def setTimeout : TranslateEnvT Unit := do
      - (set-option :smt-pull-nested-quantifiers true)
      - (set-option :smt-mbqi true)
      - (set-option :auto_config false)
+     - (set-option :smt.relevancy 1)
      - (set-option :smt.random-seed n) when `n` is provided in solver options
      - (set-option :smt.macro_finder true)
 -/
@@ -665,6 +666,7 @@ def setDefaultSmtOptions (sOpts : BlasterOptions) : TranslateEnvT Unit := do
  setPullNestedQuantifiers true
  setMbqi true
  setAutoConfig false
+ setRelevancy 1
  setRandomSeed sOpts.randomSeed
  setMacroFinder true
  setTimeout
