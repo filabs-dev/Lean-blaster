@@ -140,17 +140,11 @@ structure HypothesisContext where
   -/
   equalityMap : EqualityMap
 
-  /-- Map keeping track of pattern unification for a given match pattern
-      This map is populated only when a match has not been simplified by reduceMatch?
-  -/
-  eqPatternMap : EqPatternMap
-
 deriving Repr
 
 instance : Inhabited HypothesisContext where
   default := { hypothesisMap := Std.HashMap.emptyWithCapacity,
-               equalityMap := Std.HashMap.emptyWithCapacity,
-               eqPatternMap := Std.HashMap.emptyWithCapacity
+               equalityMap := Std.HashMap.emptyWithCapacity
              }
 
 /-- Type to keep parameter info for a given function -/
@@ -816,7 +810,6 @@ def isGlobalContext : TranslateEnvT Bool := do
   return hypothesisContext.hypothesisMap.size == 0
          && matchInContext.size == 0
          && hypothesisContext.equalityMap.size == 0
-         && hypothesisContext.eqPatternMap.size == 0
 
 /-- Perform the following:
       - When isGlobal

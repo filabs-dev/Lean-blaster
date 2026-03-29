@@ -768,7 +768,7 @@ def generateFunInstDeclAux (t : Expr) (st : SortExpr) : TranslateEnvT IndTypeDec
      let fun_annotations := some #[mkPattern #[f_funPredApp], mkQid qidName]
      assertTerm (mkForallTerm none (rt_args.push (fsym, st)) forallFunBody fun_annotations)
      -- congruence on fun
-     let qidName := appendSymbol applyName "congr_ext_fun"
+     let qidName := appendSymbol applyName "congr_fun"
      let eqFun := eqSmt fId gId
      let fg_quantifiers : SortedVars := (sargs.push (fsym, st)).push (gsym, st)
      let innerForall := mkForallTerm none co_quantifiers innerForallBody none
