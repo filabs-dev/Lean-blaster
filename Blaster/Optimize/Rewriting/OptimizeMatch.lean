@@ -98,7 +98,7 @@ partial def allExplicitParamsAreCtor (f : Expr) (args: Array Expr) (funPropagati
 def getNamedPatternExpr (p : Expr) : Expr :=
  match p with
  | Expr.app (Expr.app (Expr.app (Expr.app (Expr.const ``namedPattern _) _t) _pn) pe) _ph => getNamedPatternExpr pe
- | Expr.app f a => mkApp (getNamedPatternExpr f) (getNamedPatternExpr a)
+ | Expr.app f a => Expr.updateApp! p (getNamedPatternExpr f) (getNamedPatternExpr a)
  | _ => p
 
 inductive MatchResult where
@@ -421,154 +421,164 @@ def isFVarPattern (e : Expr) : Bool :=
  | Expr.app (Expr.app (Expr.app (Expr.app (Expr.const ``namedPattern _) _t) _n) pe) _h => isFVarPattern pe
  | _ => false
 
+structure UpdateEqMapResult where
+  equalityMap : EqualityMap
+  newEntry : Bool
 
-def addNamedPatternToEqualityMap
-  (p : Expr) (equalityMap : EqualityMap) : TranslateEnvT EqualityMap := do
+abbrev UpdateEqMapEnvT := StateRefT UpdateEqMapResult TranslateEnvT
+
+@[always_inline, inline]
+def addEntryInEqMap (lhs : Expr) (rhs : Expr) (toOptimize : Bool) : UpdateEqMapEnvT Unit := do
+  modify (fun ⟨equalityMap, _⟩ => ⟨equalityMap.insert lhs ⟨rhs, toOptimize⟩, true⟩)
+
+def addNamedPatternToEqualityMap (p : Expr) : UpdateEqMapEnvT Unit := do
   match p with
   | Expr.app (Expr.app (Expr.app (Expr.app (Expr.const ``namedPattern _) _t) pn) pe) _ph =>
        let pe' := getNamedPatternExpr pe
-       addNamedPatternToEqualityMap pe (equalityMap.insert pn ⟨pe', true⟩)
+       addEntryInEqMap pn pe' (!exprEq pe pe')
+       addNamedPatternToEqualityMap pe
   | Expr.app f a =>
-       let equalityMap ← addNamedPatternToEqualityMap f equalityMap
-       addNamedPatternToEqualityMap a equalityMap
-  | _ => return equalityMap
-
-structure UpdateEqMapResult where
-  equalityMap : EqualityMap
-  unify : Bool
+       addNamedPatternToEqualityMap f
+       addNamedPatternToEqualityMap a
+  | _ => pure ()
 
 @[always_inline, inline]
-partial def updateEqMap (lhs : Expr) (rhs : Expr) (equalityMap : EqualityMap) : TranslateEnvT EqualityMap := do
-  let rec visit (lhs : Expr) (rhs : Expr) (equalityMap : EqualityMap) : TranslateEnvT UpdateEqMapResult := do
+partial def updateEqMap (lhs : Expr) (rhs : Expr) (equalityMap : EqualityMap) : TranslateEnvT UpdateEqMapResult := do
+  let rec visit (lhs : Expr) (rhs : Expr) : UpdateEqMapEnvT Bool := do
     match lhs, rhs with
     | Expr.app (Expr.app (Expr.app (Expr.app (Expr.const ``namedPattern _) _t) pn) pe) _ph, _ =>
        let pe' := getNamedPatternExpr pe
-       visit pe rhs (equalityMap.insert pn ⟨pe', true⟩)
+       addEntryInEqMap pn pe' (!exprEq pe pe')
+       visit pe rhs
 
-    | Expr.lit _, Expr.lit _ =>
-         if exprEq lhs rhs
-         then return ⟨equalityMap, true⟩
-         else return ⟨equalityMap, false⟩
+    | Expr.lit _, Expr.lit _ => return exprEq lhs rhs
 
     | Expr.fvar _, Expr.fvar _ =>
-        let decl ← getFVarLocalDecl lhs
-        if decl.type.isType then -- polymorphic type case
-          return ⟨equalityMap, true⟩
-        else return ⟨equalityMap.insert lhs ⟨rhs, false⟩, true⟩
+        if (← inferTypeEnv rhs).isType then -- polymorphic type case
+          addEntryInEqMap lhs rhs false
+        return true
 
     | Expr.fvar _, _ =>
         match rhs with
         | Expr.lit _
         | Expr.app (Expr.app (Expr.const ``Nat.add _) (Expr.lit (Literal.natVal _))) _ =>
-              return ⟨equalityMap.insert lhs ⟨rhs, false⟩, true⟩
+             addEntryInEqMap lhs rhs false
+             return true
         | _ =>
-          match rhs.getAppFn with
-          | Expr.const n _ =>
-              if ← isCtorName n
-              then return ⟨equalityMap.insert lhs ⟨rhs, false⟩, true⟩
-              else return ⟨equalityMap, true⟩
-          | _ => return ⟨equalityMap, true⟩
+            if ← isCtorExpr rhs.getAppFn then
+              addEntryInEqMap lhs rhs false
+            return true
 
     | _, Expr.fvar _ =>
         let lhs' := getNamedPatternExpr lhs
-        let (equalityMap) ← addNamedPatternToEqualityMap lhs equalityMap
-        match lhs'.getAppFn with
-        | Expr.const n _ =>
-           if ← isCtorName n
-           then return ⟨equalityMap.insert rhs ⟨lhs', true⟩, true⟩
-           else return ⟨equalityMap, true⟩
-        | _ => return ⟨equalityMap.insert rhs ⟨lhs', true⟩, true⟩
+        addEntryInEqMap rhs lhs' (!exprEq lhs' lhs)
+        addNamedPatternToEqualityMap lhs
+        return true
 
     | Expr.lit (Literal.natVal n1), _ =>
        match rhs with
        | Expr.app (Expr.app (Expr.const ``Nat.add _) (Expr.lit (Literal.natVal n2))) pn =>
-           if n1 < n2 then return ⟨equalityMap, false⟩
-           else return ⟨equalityMap.insert pn ⟨← mkNatLitExpr (Nat.sub n1 n2), false⟩, true⟩
-       | _ => return ⟨equalityMap.insert rhs ⟨lhs, false⟩, true⟩ -- case when rhs is an expression
+           if n1 < n2
+           then return false
+           else
+             addEntryInEqMap pn (← mkNatLitExpr (Nat.sub n1 n2)) false
+             return true
+       | _ =>
+          -- case when rhs is an expression
+          addEntryInEqMap rhs lhs false
+          return true
 
     | _, Expr.lit (Literal.natVal n2) =>
        match lhs with
        | Expr.app (Expr.app (Expr.const ``Nat.add _) (Expr.lit (Literal.natVal n1))) pn =>
            if n2 < n1 then
-             let equalityMap ← addNamedPatternToEqualityMap pn equalityMap
-             return ⟨equalityMap, false⟩
-           else visit pn (← mkNatLitExpr (Nat.sub n2 n1)) equalityMap
+             addNamedPatternToEqualityMap pn
+             return false
+           else visit pn (← mkNatLitExpr (Nat.sub n2 n1))
        | _ => throwEnvError "updateEqMap: Nat constructor expected but got {reprStr lhs}"
 
     | Expr.app (Expr.app op@(Expr.const ``Nat.add _) (Expr.lit (Literal.natVal n1))) pn,
       Expr.app (Expr.app (Expr.const ``Nat.add _) (Expr.lit (Literal.natVal n2))) e =>
-        if n1 ≤ n2 then
-          visit pn (← mkExpr $ mkApp2 op (← mkNatLitExpr (Nat.sub n2 n1)) e) equalityMap
+        if n1 ≤ n2
+        then visit pn (← mkExpr $ mkApp2 op (← mkNatLitExpr (Nat.sub n2 n1)) e)
         else
-          let equalityMap ← addNamedPatternToEqualityMap pn equalityMap
-          return ⟨equalityMap, false⟩
+          addNamedPatternToEqualityMap pn
+          return false
 
     | Expr.app (Expr.const ``Int.ofNat _) _, Expr.app (Expr.const ``Int.neg _) (Expr.app (Expr.const ``Int.ofNat _) _)
     | Expr.app (Expr.const ``Int.neg _) (Expr.app (Expr.const ``Int.ofNat _) _), Expr.app (Expr.const ``Int.ofNat _) _ =>
-        return ⟨equalityMap, false⟩
+         return false
 
     | Expr.app (Expr.const ``Int.negSucc _) n1, Expr.app (Expr.const ``Int.neg _) (Expr.app (Expr.const ``Int.ofNat _) n2)
     | Expr.app (Expr.const ``Int.neg _) (Expr.app (Expr.const ``Int.ofNat _) n1), Expr.app (Expr.const ``Int.negSucc _) n2 =>
-         visit n1 n2 equalityMap
+         visit n1 n2
 
     | _, Expr.lit (Literal.strVal _) =>
        match lhs.getAppFn with
-       | Expr.const ``String.mk _ => visit lhs rhs.toCtorIfLit equalityMap
+       | Expr.const ``String.mk _ => visit lhs rhs.toCtorIfLit
        | _ => throwEnvError "updateEqMap: String constructor expected but got {reprStr lhs}"
 
     | Expr.lit (Literal.strVal _), _ =>
         match rhs.getAppFn with
-        | Expr.const ``String.mk _ => visit lhs.toCtorIfLit rhs equalityMap
-        | _ => return ⟨equalityMap.insert rhs ⟨lhs, false⟩, true⟩ -- case when rhs is an expression
+        | Expr.const ``String.mk _ => visit lhs.toCtorIfLit rhs
+        | _ =>
+          -- case when rhs is an expression
+          addEntryInEqMap rhs lhs false
+          return true
 
     | Expr.const n1 _, Expr.const n2 _ =>
-         if exprEq lhs rhs then return ⟨equalityMap, true⟩
+         if exprEq lhs rhs then return true
          else if (← isCtorName n1) && !(← isCtorName n2) then
-           return ⟨equalityMap.insert rhs ⟨lhs, false⟩, true⟩ -- case when rhs is an expression
-         else return ⟨equalityMap, false⟩
+           addEntryInEqMap rhs lhs false
+           return true
+         else return false
 
     | Expr.const .., _ =>
-          match rhs.getAppFn with
-          | Expr.const n2 _ =>
-             if !(← isCtorName n2)
-             then return ⟨equalityMap.insert rhs ⟨lhs, false⟩, true⟩ -- case when rhs is an expression
-             else return ⟨equalityMap, false⟩
-          | _ => return ⟨equalityMap.insert rhs ⟨lhs, false⟩, true⟩ -- case when rhs is an expression
+          if ← isCtorExpr rhs.getAppFn
+          then return false
+          else
+            -- case when rhs is an expression
+            addEntryInEqMap rhs lhs false
+            return true
 
     | Expr.app f1 a1, Expr.app f2 a2 =>
-        match (getNamedPatternExpr f1).getAppFn, f2.getAppFn with
+        let lhs' := getNamedPatternExpr lhs
+        match lhs'.getAppFn, f2.getAppFn with
         | c1@(Expr.const n1 _), c2@(Expr.const n2 _) =>
             if exprEq c1 c2 then
-              let ⟨equalityMap, unify⟩ ← visit f1 f2 equalityMap
-              if unify then
-                visit a1 a2 equalityMap
+              if ← visit f1 f2
+              then visit a1 a2
               else
-                let equalityMap ← addNamedPatternToEqualityMap lhs equalityMap
-                return ⟨equalityMap, false⟩
+                addNamedPatternToEqualityMap lhs
+                return false
             else
-              let equalityMap ← addNamedPatternToEqualityMap lhs equalityMap
+              addNamedPatternToEqualityMap lhs
               if (← isCtorName n1) && !(← isCtorName n2)
-              then return ⟨equalityMap.insert rhs ⟨lhs, false⟩, true⟩ -- case when rhs is an expression
-              else return ⟨equalityMap, false⟩
+              then
+                -- case when rhs is an expression
+                addEntryInEqMap rhs lhs' (!exprEq lhs' lhs)
+                return true
+              else return false
         | Expr.const .., _ =>
-             return ⟨equalityMap.insert rhs ⟨getNamedPatternExpr lhs, false⟩, true⟩ -- case when rhs is an expression
+             -- case when rhs is an expression
+             addNamedPatternToEqualityMap lhs
+             addEntryInEqMap rhs lhs' (!exprEq lhs' lhs)
+             return true
         |_, _ => throwEnvError "updateEqMap: constr constructor expected for pattern got {reprStr lhs}"
 
     | Expr.app .., _ =>
-        let lhs' := getNamedPatternExpr lhs
-        let equalityMap ← addNamedPatternToEqualityMap lhs equalityMap
-        match rhs with
-        | Expr.const n2 _ =>
-            if !(← isCtorName n2)
-            then return ⟨equalityMap.insert rhs ⟨lhs', true⟩, true⟩ -- case when rhs is an expression
-            else return ⟨equalityMap, false⟩
-        | Expr.fvar _ => return ⟨equalityMap.insert rhs ⟨lhs', true⟩, true⟩
-        | _ => return ⟨equalityMap, false⟩
+        addNamedPatternToEqualityMap lhs
+        if (← isCtorExpr rhs) || !rhs.isFVar
+        then return false
+        else
+          let lhs' := getNamedPatternExpr lhs
+          addEntryInEqMap rhs lhs' (!exprEq lhs' lhs)
+          return true
 
     | _, _ =>
-        let equalityMap ← addNamedPatternToEqualityMap lhs equalityMap
-        return ⟨equalityMap, false⟩
-  return (← visit lhs rhs equalityMap).1
+       addNamedPatternToEqualityMap lhs
+       return false
+  return (← visit lhs rhs|>.run ⟨equalityMap, false⟩).2
 
 
 /-- Given match info `mInfo` and `args` the arguments of a match expression of the form:
@@ -595,16 +605,18 @@ def optimizeMatchAlt
  let alts ← getMatchAlts args mInfo
  let mcontext ← addNotEqPatternToContext args mInfo alts (← getMatchContext) 0 currIdx
  let ⟨hypothesisMap, equalityMap⟩ := (← get).optEnv.hypothesisContext
- let nbEquality := equalityMap.size
  forallTelescope alts[currIdx]! fun xs b => do
    let lhs := b.getAppArgs
    let body := betaLambda rhs xs
    let mut equalityMap := equalityMap
+   let mut newEntry' := false
+   let mut newEntry := false
    for j in mInfo.getDiscrRange do
      let idxLhs := j - mInfo.getFirstDiscrPos
      let pattern := lhs[idxLhs]!
-     equalityMap ← updateEqMap lhs[idxLhs]! args[j]! equalityMap
-   let hopt := if equalityMap.size != nbEquality then some ⟨hypothesisMap, equalityMap⟩ else none
+     ⟨equalityMap, newEntry'⟩ ← updateEqMap lhs[idxLhs]! args[j]! equalityMap
+     newEntry := newEntry' || newEntry
+   let hopt := if newEntry then some ⟨hypothesisMap, equalityMap⟩ else none
    let matchCtx ← mkMatchStackContext mcontext hopt
    let lctx ← mkLocalDeclStackContext (← mkLocalContext)
    return .InitOptimizeExpr body :: .MatchAltWaitForExpr xs lctx matchCtx :: stack

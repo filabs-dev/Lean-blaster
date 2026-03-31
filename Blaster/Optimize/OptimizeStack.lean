@@ -338,18 +338,19 @@ def stackContinuity (stack : List OptimizeStack) (optExpr : Expr) (skipCache := 
     resolveMVarsArgs (extra_args : Array Expr) (args : Array Expr) : TranslateEnvT (Array Expr) :=
       let rec visit (idx : Nat) (stop : Nat) (args : Array Expr) : TranslateEnvT (Array Expr) := do
          if idx ≥ stop then return args
-         else if args[idx]!.isMVar
-         then visit (idx + 1) stop (args.set! idx (← getMVarValue args[idx]!.mvarId!))
-         else visit (idx + 1) stop args
+         else
+           match args[idx]! with
+           | Expr.mvar mv => visit (idx + 1) stop (args.set! idx (← getMVarValue mv))
+           | _ => visit (idx + 1) stop args
       let rec visit'
           (idx : Nat) (offset : Nat) (stop : Nat)
           (extra_args : Array Expr) (args : Array Expr) (pargs : Array Expr) : TranslateEnvT (Array Expr) := do
          if idx ≥ stop then return pargs
          else
            let p := if idx < offset then extra_args[idx]! else args[idx - offset]!
-           if p.isMVar
-           then visit' (idx + 1) offset stop extra_args args (pargs.push (← getMVarValue p.mvarId!))
-           else visit' (idx + 1) offset stop extra_args args (pargs.push p)
+           match p with
+           | Expr.mvar mv => visit' (idx + 1) offset stop extra_args args (pargs.push (← getMVarValue mv))
+           | _ => visit' (idx + 1) offset stop extra_args args (pargs.push p)
       let extra_size := extra_args.size
       if extra_size == 0 then
         visit 0 args.size args

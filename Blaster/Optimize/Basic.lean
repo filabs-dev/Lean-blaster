@@ -186,10 +186,12 @@ partial def optimizeExprAux (stack : List OptimizeStack) : TranslateEnvT Expr :=
   | .MatchLhsSkipForallType e :: xs =>
       match e with
       | Expr.forallE n t b bi =>
-          withLocalContext $ do
-            withLocalDecl' n bi t fun x => do
-            let lctx ← mkLocalDeclStackContext (← mkLocalContext)
-            optimizeExprAux (.MatchLhsSkipForallType (instantiate1' b x) :: .MatchLhsForallWaitForBody x lctx :: xs)
+          let stack' ←
+            withLocalContext $ do
+              withLocalDecl' n bi t fun x => do
+              let lctx ← mkLocalDeclStackContext (← mkLocalContext)
+              pure $ .MatchLhsSkipForallType (instantiate1' b x) :: .MatchLhsForallWaitForBody x lctx :: xs
+          optimizeExprAux stack'
       | _ => optimizeExprAux (.InitOptimizeExpr e :: xs) -- optimize lhs body
 
   | _ => throwEnvError "optimizeExprAux: unexpected optimize stack continuity {reprStr stack} !!!"
