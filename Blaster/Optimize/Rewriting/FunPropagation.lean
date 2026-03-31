@@ -158,7 +158,7 @@ def funPropagation? (cf : Expr) (cargs : Array Expr) (skipPropCheck := false) (r
       (f : Expr) (args : Array Expr) (idxField : Nat)
       (ite_cond : Expr) (ite_e : Expr) : TranslateEnvT Expr := do
       match ite_e with
-      | Expr.lam n t body bi => return Expr.lam n t (mkAppN f (args.set! idxField body)) bi
+      | Expr.lam n t body bi => return Expr.lam n t (mkAppNWithSetAt f args idxField body) bi
       | _ =>
          -- case when then/else clause is a quantified function
          if !(← isQuantifiedFun ite_e) then
@@ -169,7 +169,7 @@ def funPropagation? (cf : Expr) (cargs : Array Expr) (skipPropCheck := false) (r
            -- with x₁ ... xₙ = [ gᵢ | i ∈ [0 .. args.size-1] ∧
            --                        (idxField ≠ i → gᵢ = args[i]) ∧ (idxField = i → ite_e h)]
            withLocalDecl' (← Term.mkFreshBinderName) BinderInfo.default ite_cond fun x => do
-             mkLambdaFVars #[x] (mkAppN f (args.set! idxField (mkApp ite_e x)))
+             mkLambdaFVars #[x] (mkAppNWithSetAt f args idxField (mkApp ite_e x))
 
     /-- Implements dite over ctor rule -/
     @[always_inline, inline]
@@ -190,7 +190,7 @@ def funPropagation? (cf : Expr) (cargs : Array Expr) (skipPropCheck := false) (r
     updateRhsWithFun
       (f : Expr) (args : Array Expr) (idxField : Nat) (nbParams : Nat)
       (rhs : Expr) : TranslateEnvT Expr := do
-        applyOnLambdaBoundedBody rhs nbParams (fun body => return mkAppN f (args.set! idxField body))
+        applyOnLambdaBoundedBody rhs nbParams (fun body => return mkAppNWithSetAt f args idxField body)
 
     /-- Implements match over ctor rule -/
     @[always_inline, inline]

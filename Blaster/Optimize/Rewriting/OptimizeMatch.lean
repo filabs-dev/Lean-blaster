@@ -342,14 +342,14 @@ def constMatchPropagation?
     pushMatchInLambda (f : Expr) (args : Array Expr) (idxDiscr : Nat) (e : Expr) : TranslateEnvT Expr := do
        -- NOTE: we can safely telescope as allDiscrsAreCstMatch guarantees match/ite are not functions
        lambdaTelescope e fun fvars body => do
-         mkLambdaFVars' fvars (mkAppN f (args.set! idxDiscr body))
+         mkLambdaFVars' fvars (mkAppNWithSetAt f args idxDiscr body)
 
     pushMatchInDIteExpr (f : Expr) (args : Array Expr) (idxDiscr : Nat) (e : Expr) : TranslateEnvT Expr := do
       match e with
       | Expr.lam n t body bi =>
            if body.hasLooseBVars
            then pushMatchInLambda f args idxDiscr e
-           else return Expr.lam n t (mkAppN f (args.set! idxDiscr body)) bi
+           else return Expr.lam n t (mkAppNWithSetAt f args idxDiscr body) bi
 
       | _ => throwEnvError "pushMatchInDIteExpr: lambda term expected !!!"
 

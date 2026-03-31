@@ -25,6 +25,14 @@ def exprEq (op1 : Expr) (op2 : Expr) : Bool := op1 == op2
 @[implemented_by nameEqUnsafe]
 def nameEq (n1 : Name) (n2 : Name) : Bool := n1 == n2
 
+
+/--
+`mkAppNWithSetAt f #[a₀, ..., aₙ] i e` constructs the application `f a₀ a₁ aᵢ₋₁ e ... aₙ`.
+-/
+@[always_inline, inline]
+def mkAppNWithSetAt (f : Expr) (args : Array Expr) (idx : Nat) (e : Expr) : Expr :=
+  (args.foldl (λ (acc, i) a => if i == idx then (mkApp acc e, (i + 1)) else (mkApp acc a, (i + 1))) (f, 0)).1
+
 @[always_inline, inline]
 def instantiate1' (e : Expr) (subst : Expr) : Expr :=
   if e.hasLooseBVars then e.instantiate1 subst else e
