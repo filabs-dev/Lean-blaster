@@ -192,14 +192,10 @@ def filterStringOne (s : String) : Nat :=
   | _ => 5
 
 variable (c1 c2 c3 : Char)
--- filterString (String.mk [c1, c2, c3])  ===> 3
-#testOptimize [ "MatchReduce_16" ] (norm-result: 1)
-  filterStringOne (String.mk [c1, c2, c3])  ===> 3
-
 
 variable (c4 c5 : Char)
 -- filterString (String.mk [c1, c2, c3, c4, c5])  ===> 5
-#testOptimize [ "MatchReduce_17" ] (norm-result: 1)
+#testOptimize [ "MatchReduce_16" ] (norm-result: 1)
   filterStringOne (String.mk [c1, c2, c3, c4, c5])  ===> 5
 
 def filterStringTwo (s : String) : Nat :=
@@ -230,15 +226,15 @@ def filterStringThree (s : String) : Nat :=
   filterStringThree "" ===> 200
 
 -- filterStringThree "a" ===> 97
-#testOptimize [ "MatchReduce_19" ] (norm-result: 1)
+#testOptimize [ "MatchReduce_20" ] (norm-result: 1)
   filterStringThree "a" ===> 97
 
 -- filterStringThree "abc" ===> 294
-#testOptimize [ "MatchReduce_20" ] (norm-result: 1)
+#testOptimize [ "MatchReduce_21" ] (norm-result: 1)
   filterStringThree "abc" ===> 294
 
 -- filterStringThree (String.mk [c1, c2, c3]) = Nat.add (Nat.add c1.toNat c2.toNat) c3.toNat ===> True
-#testOptimize [ "MatchReduce_21" ] (norm-result: 1)
+#testOptimize [ "MatchReduce_22" ] (norm-result: 1)
   filterStringThree (String.mk [c1, c2, c3]) = Nat.add (Nat.add c1.toNat c2.toNat) c3.toNat ===> True
 
 
@@ -468,5 +464,22 @@ variable (s : String)
       (fun _ => Blaster.dite' ("ccc" = s)
                 (fun _ => 3)
                 (fun _ => Blaster.dite' ("dddd" = s ) (fun _ => 4) (fun _ => 5))))
+
+-- filterStringOne (String.mk [c1, c2, c3])  ===>
+--  Blaster.dite' ("a" = String.mk [c1, c2, c3]) (fun _ => 1) fun _ =>
+--     Blaster.dite' ("bb" = String.mk [c1, c2, c3]) (fun _ => 2) fun _ =>
+--       Blaster.dite' ("ccc" = String.mk [c1, c2, c3]) (fun _ => 3) fun _ =>
+--         Blaster.dite' ("dddd" = String.mk [c1, c2, c3]) (fun _ => 4) fun _ => 5
+-- NOTE: Normalized and simplified via match to ite rule
+-- NOTE: Can be reduced to
+--     Blaster.dite' ("ccc" = String.mk [c1, c2, c3]) (fun _ => 3) (fun _ => 5)
+-- with const equality rule.
+#testOptimize [ "MatchReduceUnchanged_14" ] (norm-result: 1)
+  filterStringOne (String.mk [c1, c2, c3])  ===>
+   Blaster.dite' ("a" = String.mk [c1, c2, c3]) (fun _ => 1) fun _ =>
+      Blaster.dite' ("bb" = String.mk [c1, c2, c3]) (fun _ => 2) fun _ =>
+        Blaster.dite' ("ccc" = String.mk [c1, c2, c3]) (fun _ => 3) fun _ =>
+          Blaster.dite' ("dddd" = String.mk [c1, c2, c3]) (fun _ => 4) fun _ => 5
+
 
 end Tests.MatchReduce

@@ -99,12 +99,12 @@ def optimizeApp
     return Sum.inl (.InitOptimizeExpr e :: stack)
   else
     match (← isFunPropagation? e) with
-    | some r => return Sum.inl (.InitOptimizeExpr r :: stack)
+    | some r => return Sum.inl (r :: stack)
     | none => stackContinuity stack (← mkExpr e) -- cache expression and proceed with continuity
 
   where
     @[always_inline, inline]
-    isFunPropagation? (e : Expr) : TranslateEnvT (Option Expr) :=
+    isFunPropagation? (e : Expr) : TranslateEnvT (Option OptimizeStack) :=
       if e.isApp then
         let (f', args') := getAppFnWithArgs e
         funPropagation? f' args' skipPropCheck

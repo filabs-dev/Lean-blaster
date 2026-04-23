@@ -4,6 +4,20 @@ import Blaster.Optimize.Rewriting.OptimizeForAll
 open Lean Meta Elab
 namespace Blaster.Optimize
 
+
+/-- Given `t` and `c` corresponding respectively to then/else and conditional operands for `Blaster.dite'`,
+    perform the following:
+     - When `t := λ h : c => x` return `h : c → x`
+     - Otherwise:
+        - return `h : c => (mkApp t h)`
+-/
+def toImpliesExpr (t : Expr) (c : Expr) : TranslateEnvT Expr := do
+ match t with
+ | Expr.lam n t b bi => return mkForall n bi t b
+ | _ =>
+     withLocalDecl' (← Term.mkFreshBinderName) BinderInfo.default c fun x => do
+        mkForallFVars #[x] (mkApp t x)
+
 /-- Given `thn` and `els` corresponding respectively to the `then` and `else` terms
     of a `Blaster.dite'` expression, perform the following normalization rules:
       - When `Type(t) = Prop ∧ t := fun h : c => e1 ∧ e := fun h : ¬ c => e2`
@@ -20,14 +34,6 @@ def diteToPropExpr? (iteType: Expr) (cond : Expr) (thn : Expr) (els : Expr) : Tr
   let leftAnd ← toImpliesExpr thn cond
   let rightAnd ← toImpliesExpr els (mkApp (← mkPropNotOp) cond)
   return mkApp2 (← mkPropAndOp) leftAnd rightAnd
-
-  where
-    toImpliesExpr (ite : Expr) (c : Expr) : TranslateEnvT Expr := do
-     match ite with
-     | Expr.lam n t b bi => return mkForall n bi t b
-     | _ =>
-         withLocalDecl' (← Term.mkFreshBinderName) BinderInfo.default c fun x => do
-            mkForallFVars #[x] (mkApp ite x)
 
 
 /-- Return `some (true = c')` only when `c := false = c'`.
@@ -56,7 +62,7 @@ def extractDependentITEExpr (e : Expr) : TranslateEnvT Expr := do
       throwEnvError "extractDependentITEExpr : lambda/quantified function expected but got {reprStr e}"
     else return e -- case when then/else clause is a quantified function (see theorem `dite_true`).
 
-/-- Given an Blaster.dite' expression:
+/-- Given an `Blaster.dite'` expression:
       - return `some sif h : c' then e2 else e1` when `c := ¬ c'`
       - return `some sif h : true = c' then e2 else e1` when `c := false = c'`
     Otherwise none.
@@ -69,6 +75,64 @@ def isITESwap? (f : Expr) (args : Array Expr) : TranslateEnvT (Option Expr) := d
  if let some c' ← (isITEBoolSwap? c) then
     return mkAppN f ((args.set! 1 c').swapIfInBounds 2 3)
  return none
+
+/-- Given `c`, `t` and `e` corresponding respectively to the conditional, then and else operands for `Blaster.dite'`,
+    apply the following simplification rules:
+      - sif h : c then e1 else e2 ==> e1  (if e1 =ₚₜᵣ e2)
+      - sif h : c then True else False ===> c
+      - sif h : c then False else True ===> ¬ c (restart)
+      - sif h : c then True else p ===> h : ¬ c → p (restart)
+      - sif h : c then False else p ===> ¬ c ∧ (h : ¬ c → p) (restart)
+      - sif h : c then p else True ===> h : c → p
+      - sif h : c then p else False ===> c ∧ (h : c → p) (restart)
+      - sif h : c then c else p ===> h : ¬ c → p (restart)
+      - sif h : c then p else c ===> c ∧ (h : c → p) (restart)
+      - sif h : c then p else ¬ c ==> h : c → p
+      - sif h : c then ¬ c else p ===> ¬ c ∧ (h : ¬ c → p) (restart)
+-/
+def iteSimp? (c : Expr) (t : Expr) (e : Expr) : TranslateEnvT (Option Expr) := do
+ let thenExpr ← extractDependentITEExpr t
+ let elseExpr ← extractDependentITEExpr e
+ if exprEq thenExpr elseExpr then return thenExpr -- c cannot be referenced in both thenExpr and elseExpr
+ match thenExpr, elseExpr with
+ | Expr.const ``True _, Expr.const ``False _ => return c
+
+ | Expr.const ``False _, Expr.const ``True _ =>
+       setRestart
+       return mkApp (← mkPropNotOp) c
+
+ | Expr.const ``True _, _ =>
+        setRestart
+        toImpliesExpr e (mkApp (← mkPropNotOp) c)
+
+ | Expr.const ``False _, _ =>
+        setRestart
+        let notExpr := mkApp (← mkPropNotOp) c
+        let impExpr ← toImpliesExpr e notExpr
+        return mkApp2 (← mkPropAndOp) notExpr impExpr
+
+ | _, Expr.const ``True _ => toImpliesExpr t c
+
+ | _, Expr.const ``False _ =>
+        setRestart
+        let impExpr ← toImpliesExpr t c
+        return mkApp2 (← mkPropAndOp) c impExpr
+
+ | _, _ =>
+    if exprEq c thenExpr then
+      setRestart
+      return ← toImpliesExpr e (mkApp (← mkPropNotOp) c)
+    if exprEq c elseExpr then
+      setRestart
+      let impExpr ← toImpliesExpr t c
+      return mkApp2 (← mkPropAndOp) c impExpr
+    if isNotExprOf elseExpr c then
+       return ← toImpliesExpr t c
+    if isNotExprOf thenExpr c then
+        setRestart
+        let impExpr ← toImpliesExpr e thenExpr
+        return mkApp2 (← mkPropAndOp) thenExpr impExpr
+    return none
 
 /-- Given `a`, 't` and `e` the condition, then and else expressions for
     a Blaster.dite' expression,
@@ -155,6 +219,8 @@ def diteFactorize? (a : Expr) (t : Expr) (e : Expr) : TranslateEnvT (Option Expr
      - sif h : c then e1 else e2 ==> applyExtraArgs (mkApp e2 h')
            (if ∃ e := h' ∈ hypothesisContext.hypothesisMap ∧ e = ¬ c)
 
+     - sif h : c then e1 else e2 ==> r (if some r ← iteSimp? c e1 e2)
+
      - sif h : c then e1 else e2 ==> (h : c → e1) ∧ (h : ¬ c → e2) (if Type(e1) = Prop)
          -- TO BE REMOVED: when performing normalization at the implication level
 
@@ -188,6 +254,9 @@ def optimizeDITEChoice (f : Expr) (args : Array Expr) : TranslateEnvT (Option Ex
  if let some r ← diteReduce? c t then return applyExtraArgs r
  if let some r ← diteReduce? (← optimizeNot (← mkPropNotOp) #[c] (cacheResult := false)) e then
    return applyExtraArgs r
+ if let some r ← iteSimp? c t e then
+    resetRestart
+    return r
  if let some r ← diteToPropExpr? iteType c t e then return r
  isITESwap? f args
 
@@ -220,7 +289,18 @@ def optimizeDITEChoice (f : Expr) (args : Array Expr) : TranslateEnvT (Option Ex
 
     The simplifcation/normalization rules applied are:
      - sif h : c then e1 else e2 ==> e1  (if e1 =ₚₜᵣ e2)
-
+     - sif h : c then True else False ===> c
+     - sif h : c then False else True ===> ¬ c (restart)
+     - sif h : c then True else p ===> h : ¬ c → p (restart)
+     - sif h : c then False else p ===> ¬ c ∧ (h : ¬ c → p) (restart)
+     - sif h : c then p else True ===> h : c → p
+     - sif h : c then p else False ===> c ∧ (h : c → p) (restart)
+     - sif h : c then c else p ===> h : ¬ c → p (restart)
+     - sif h : c then p else c ===> c ∧ (h : c → p) (restart)
+     - sif h : c then p else ¬ c ==> h : c → p
+     - sif h : c then ¬ c else p ===> ¬ c ∧ (h : ¬ c → p) (restart)
+     - sif h : c then e1 else e2 ==> (h : c → e1) ∧ (h : ¬ c → e2) (if Type(e1) = Prop)
+         -- TO BE REMOVED: when performing normalization at the implication level
      - sif h1 : a then (sif h2 : c1 then e1 else e2) else (sif h3 : c2 then e1 else e2) ==>
           sif h1 : (a ∧ c1) ∨ (¬ a ∧ c2) then e1 else e2 (if ¬ c1.hasLooseBVars ∧ ¬ c2.hasLooseBVars)
         -- NOTE: rule is sound as h1, h2 and h3 can't be referenced in e1 and e2.
@@ -250,9 +330,10 @@ def optimizeDITE (f : Expr) (args : Array Expr) : TranslateEnvT Expr := do
  let c := args[1]!
  let t := args[2]!
  let e := args[3]!
- let thenExpr ← extractDependentITEExpr t
- let elseExpr ← extractDependentITEExpr e
- if exprEq thenExpr elseExpr then return thenExpr -- c cannot be referenced in both thenExpr and elseExpr
+ if let some r ← iteSimp? c t e then return r
+ if let some r ← diteToPropExpr? iteType c t e then
+    setRestart
+    return r
  if let some r ← diteFactorize? c t e then return r
  return mkApp4 f iteType c t e
 

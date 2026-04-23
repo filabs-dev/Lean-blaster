@@ -236,6 +236,7 @@ def withLocalDecl' (name : Name) (bi : BinderInfo) (type : Expr) (k : Expr → n
   ```
   produces `fun x y => Nat.add x y`
 -/
+@[always_inline, inline]
 def etaExpand (e : Expr) : TranslateEnvT Expr := do
   forallTelescope (← inferTypeEnv e) fun xs _ => mkLambdaFVars xs (mkAppN e xs)
 
@@ -347,18 +348,21 @@ def getFunEnvInfo (f : Expr) : TranslateEnvT FunEnvInfo := do
     function's applied arguments, determine the application type by properly
     instantiating the implicit arguments.
 -/
-partial def inferAppType (t : Expr) (args : Array Expr) : Expr :=
-  let rec visit (idx : Nat) (stop : Nat) (t : Expr) : Expr :=
-    if idx == stop then t
+def inferAppType (t : Expr) (args : Array Expr) : Expr :=
+  let rec visit (idx : Nat) (stop : Nat) (t : Expr) (types : Array Expr) : Expr :=
+    if idx == stop then t.instantiateRevRange 0 types.size types
     else
      match t with
-     | Expr.forallE _n _t b bi =>
+     | Expr.forallE _n t b bi =>
          if !bi.isExplicit
-         then visit (idx + 1) stop (instantiate1' b args[idx]!)
-         else visit (idx + 1) stop b
-     | _ => t
-  visit 0 args.size t
-
+         then
+           let types := types.push args[idx]!
+           visit (idx + 1) stop b types
+         else
+           let types := types.push t
+           visit (idx + 1) stop b types
+     | _ => t.instantiateRevRange 0 types.size types
+  visit 0 args.size t (Array.emptyWithCapacity args.size)
 
 /-- Given a `f : Expr.const n l` a function name expression,
     return `true` if `f` has at least one implicit argument.

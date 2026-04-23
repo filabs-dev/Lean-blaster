@@ -196,7 +196,8 @@ def normConst (e : Expr) (stack : List OptimizeStack) : TranslateEnvT OptimizeCo
       if (← isInFunApp) then
         if (← isNotFoldable e #[]) then return none
         if let some fbody ← getFunBody e then
-          stackContinuity stack (skipCache := true) fbody -- don't catch
+          -- don't catch as we don't want to apply optimization on lambda
+          stackContinuity stack (skipCache := true) fbody
         else return none
       else
         if (← isRecursiveFun f) then
@@ -235,7 +236,7 @@ def normPartialCtorApp? (f : Expr) (args : Array Expr) : TranslateEnvT (Option E
 def optimizeConstApp (f : Expr) (args : Array Expr) (stack : List OptimizeStack) : TranslateEnvT OptimizeContinuity :=
   withLocalContext $ do
     if let some r ← normPartialCtorApp? f args then return Sum.inl (.InitOptimizeExpr r :: stack)
-    if let some r ← funPropagation? f args then return Sum.inl (.InitOptimizeExpr r :: stack)
+    if let some r ← funPropagation? f args then return Sum.inl (r :: stack)
     let e ← applyConstAppRules f args
     if ← isRestart then
       resetRestart

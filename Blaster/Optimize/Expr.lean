@@ -6,25 +6,29 @@ open Lean Meta Declaration
 namespace Blaster.Optimize
 
 
-/-- Return `true` if `op1` and `op2` are physically equivalent, i.e., points to same memory address.
--/
-@[inline] private unsafe def exprEqUnsafe (op1 : Expr) (op2 : Expr) : Bool := ptrEq op1 op2
+/-- Physically equivalence for Expr. -/
+@[inline] def exprEq (op1 : Expr) (op2 : Expr) : Bool :=
+  unsafe ptrEq op1 op2
 
-/-- Safe implementation of physically equivalence for Expr.
--/
-@[implemented_by exprEqUnsafe]
-def exprEq (op1 : Expr) (op2 : Expr) : Bool := op1 == op2
+structure PtrExpr where
+ expr : Lean.Expr
+deriving Repr
 
+abbrev hashPtrExpr (e : PtrExpr) : UInt64 :=
+  unsafe (ptrAddrUnsafe e.expr >>> 3).toUInt64
 
-/-- Return `true` if `n1` and `n2` are physically equivalent, i.e., points to same memory address.
--/
-@[inline] private unsafe def nameEqUnsafe (n1 : Name) (n2 : Name) : Bool := ptrEq n1 n2
+instance : BEq PtrExpr where
+  beq e1 e2 := exprEq e1.expr e2.expr
 
-/-- Safe implementation of physically equivalence for Name.
--/
-@[implemented_by nameEqUnsafe]
-def nameEq (n1 : Name) (n2 : Name) : Bool := n1 == n2
+instance : Hashable PtrExpr where
+  hash e := hashPtrExpr e
 
+instance : Coe Expr PtrExpr where
+ coe e := ⟨e⟩
+
+/-- Physically equivalence for Name. -/
+@[inline] def nameEq (n1 : Name) (n2 : Name) : Bool :=
+  unsafe ptrEq n1 n2
 
 /--
 `mkAppNWithSetAt f #[a₀, ..., aₙ] i e` constructs the application `f a₀ a₁ aᵢ₋₁ e ... aₙ`.
@@ -556,29 +560,6 @@ partial def betaForAll (e : Expr) (args : Array Expr) : Expr :=
   if args.isEmpty then e
   else visit e 0
 
-
-
-/-- Given a fun type `(a₁ : α₁) → ... → (aₙ : αₙ) → _` to be "instantiated" with `args`, return:
-       #[ tᵢ | i ∈ [1..n],
-              isFVar args[i] → τᵢ = Type args[i] ∧
-              ¬ isFVar args[i] → τᵢ = args[i] ∧
-              isExplicit aᵢ → tᵢ = instantiateRevRange αᵢ 0 (i - 1) #[t₁,.., tᵢ₋₁] ∧
-              ¬ isExplicit aᵢ → tᵢ = instantiateRevRange τᵢ 0 (i - 1) #[t₁,.., tᵢ₋₁] ]
--/
-@[always_inline, inline]
-def getForallBinderInstantiatedTypes (e : Expr) (args : Array Expr) : MetaM (Array Expr) :=
-  let rec loop (e : Expr) (types : Array Expr) (i : Nat) : MetaM (Array Expr) := do
-    if i < args.size then
-      match e with
-      | .forallE _ t b bi =>
-           let typ ← if args[i]!.isFVar then inferType args[i]! else pure args[i]!
-           let t := if !bi.isExplicit then typ else t
-           let t := t.instantiateRevRange 0 types.size types
-           loop b (types.push t) (i + 1)
-      | _ => return types
-    else return types
-  loop e (Array.emptyWithCapacity args.size) 0
-
 /-- Given a lambda-expression `(a₁ : α₁) → ... → (aₙ : αₙ) → _` to be "beta-reduced" with `args`, return:
        #[ tᵢ | i ∈ [1..n],
               isFVar args[i] → τᵢ = Type args[i] ∧
@@ -587,18 +568,34 @@ def getForallBinderInstantiatedTypes (e : Expr) (args : Array Expr) : MetaM (Arr
               ¬ isExplicit aᵢ → tᵢ = instantiateRevRange τᵢ 0 (i - 1) #[t₁,.., tᵢ₋₁] ]
 -/
 @[always_inline, inline]
-def getLambdaBinderInstantiatedTypes (e : Expr) (args : Array Expr) : MetaM (Array Expr) :=
-  let rec loop (e : Expr) (types : Array Expr) (i : Nat) : MetaM (Array Expr) := do
-    if i < args.size then
+def getLambdaBinderInstantiatedTypes (e : Expr) (args : Array Expr) : Array Expr :=
+  let rec loop (e : Expr) (types : Array Expr) (i : Nat) (stop : Nat) : Array Expr :=
+    if i < stop then
       match e with
       | .lam _ t b bi =>
-           let typ ← if args[i]!.isFVar then inferType args[i]! else pure args[i]!
-           let t := if !bi.isExplicit then typ else t
-           let t := t.instantiateRevRange 0 types.size types
-           loop b (types.push t) (i + 1)
-      | _ => return types
-    else return types
-  loop e (Array.emptyWithCapacity args.size) 0
+           if !bi.isExplicit then
+             loop b (types.push args[i]!) (i + 1) stop
+              -- if args[i]!.isFVar then
+              --   loop b (types.push (← inferType args[i]!)) (i + 1) stop
+              -- else loop b (types.push args[i]!) (i + 1) stop
+           else
+             let t := t.instantiateRevRange 0 types.size types
+             loop b (types.push t) (i + 1) stop
+      | _ => types
+    else types
+  loop e (Array.emptyWithCapacity args.size) 0 args.size
+
+partial def generalizeLambda (e : Expr) (args : Array Expr) : Expr :=
+  let rec visit (idx : Nat) (stop : Nat) (e : Expr) : Expr :=
+    if idx ≥ stop then e
+    else
+      match e with
+      | Expr.lam n t b bi =>
+         if !bi.isExplicit then
+           Expr.lam n t (visit (idx + 1) stop b) bi
+         else visit (idx + 1) stop (instantiate1' b args[idx]!)
+      | _ => e
+  visit 0 args.size e
 
 /-- `(fun x => e) a` ==> `e[x/a]`. -/
 def headBeta' (e : Expr) : Expr :=

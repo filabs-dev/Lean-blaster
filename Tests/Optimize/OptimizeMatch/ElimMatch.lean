@@ -29,7 +29,7 @@ def toColorDegreeOne (x : Color) : Nat :=
 
 variable (x : Color)
 
--- toColorDegree x ===>
+-- toColorDegreeOne x ===>
 --  match x with
 --  | .red _ => 6
 --  | .blue _ => 8

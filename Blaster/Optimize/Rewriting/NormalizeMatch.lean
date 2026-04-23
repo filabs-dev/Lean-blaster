@@ -26,6 +26,14 @@ def isCstLiteral (p : Expr) : Bool :=
   (isNatValue? p).isSome || (isIntValue? p).isSome || (isStrValue? p).isSome
 
 
+/-- Only apply NatAdd and IntNeg optimization on match pattern --/
+@[always_inline, inline]
+def optimizePattern (f : Expr) (args : Array Expr) : TranslateEnvT Expr := do
+  match f with
+  | Expr.const ``Nat.add _ => optimizeNatAdd f args
+  | Expr.const ``Int.neg _ => optimizeIntNeg f args
+  | _ => return mkAppN f args
+
 /-- Remove all namedPattern expression in `p` and apply optimizePattern whenever necessary.
     TODO: change function to pure tail rec call using stack-based approach
 -/
@@ -50,13 +58,6 @@ partial def removeNamedPatternExpr (p : Expr) : TranslateEnvT Expr := do
            optimizePattern f args
       | _ => throwEnvError "removeNamedPatternExpr: const expression expected but got {reprStr f}"
  | _ => throwEnvError "removeNamedPatternExpr: unexpected pattern expression: {reprStr p}"
-
- where
-   optimizePattern (f : Expr) (args : Array Expr) : TranslateEnvT Expr := do
-     match f with
-     | Expr.const ``Nat.add _ => optimizeNatAdd f args
-     | Expr.const ``Int.neg _ => optimizeIntNeg f args
-     | _ => return mkAppN f args
 
 /-- Assign `fv` to `v` in the local context and execute k s.t.,
      - When fv has a lambda free variable declaration (i.e., LocalDecl.cdecl)

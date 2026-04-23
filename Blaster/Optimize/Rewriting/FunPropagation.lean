@@ -34,7 +34,7 @@ def getAppliedMatchType (t : Expr) (nbArgs : Nat) : Expr :=
          | p₍ₘ₎₍₁₎, ..., p₍ₘ₎₍ₙ₎ => tₘ x₁ ... xₙ
 -/
 def normChoiceApplication?
-  (f : Expr) (args : Array Expr) : TranslateEnvT (Option Expr) := withLocalContext $ do
+  (f : Expr) (args : Array Expr) : TranslateEnvT (Option OptimizeStack) := withLocalContext $ do
     if let some r ← normDIteApp? f args then return r
     normMatchApp? f args
 
@@ -52,7 +52,7 @@ def normChoiceApplication?
            let auxApp := mkAppN (mkApp ite_e x) extra_args
            mkLambdaFVars #[x] auxApp
 
-    normDIteApp? (f : Expr) (args : Array Expr) : TranslateEnvT (Option Expr) := do
+    normDIteApp? (f : Expr) (args : Array Expr) : TranslateEnvT (Option OptimizeStack) := do
       let Expr.const ``Blaster.dite' _ := f | return none
       if args.size ≤ 4 then return none
       let extra_args := args.extract 4 args.size
@@ -65,12 +65,12 @@ def normChoiceApplication?
       -- NOTE: We expect that the ite sort is of form ∀ α₀ → ... → αₙ to avoid type inference,
       -- which is costly.
       let dite_args := dite_args.set! 0 (args[0]!.getForallBodyMaxDepth (args.size - 4))
-      return (mkAppN f dite_args)
+      return some (.AppOptimizeExplicitArgs f dite_args 2 4 (← getFunEnvInfo f) none)
 
     mkAppInRhs (extra_args : Array Expr) (nbParams : Nat) (rhs : Expr) : TranslateEnvT Expr := do
       applyOnLambdaBoundedBody rhs nbParams (fun body => return mkAppN body extra_args)
 
-    normMatchApp? (f : Expr) (args : Array Expr) : TranslateEnvT (Option Expr) := do
+    normMatchApp? (f : Expr) (args : Array Expr) : TranslateEnvT (Option OptimizeStack) := do
       let some argInfo ← isMatcher? f | return none
       if args.size ≤ argInfo.arity then return none
       let extra_args := args.extract argInfo.arity args.size
@@ -85,7 +85,9 @@ def normChoiceApplication?
         margs ← margs.modifyM i (mkAppInRhs extra_args alts[altIdx]!.getNumHeadForalls)
       -- update match return type
       margs ← margs.modifyM idxType (updateMatchReturnType retType)
-      return mkAppN f margs
+      return some (.AppOptimizeExplicitArgs
+                    f margs argInfo.getFirstAltPos
+                    argInfo.arity (← getFunEnvInfo f) argInfo)
 
 /-- Apply the following propagation rules on any function application `fn e₁ ... eₙ`
     only when fn := Expr.const n l ∧ n ≠ Blaster.dite' ∧ propagate fn e₁ ... eₙ
@@ -125,8 +127,9 @@ def normChoiceApplication?
 
     Assume that `fn` is a function (i.e., does not satisfy predicate isNotFun) or `fn` is a Ctor.
 -/
-def funPropagation? (cf : Expr) (cargs : Array Expr) (skipPropCheck := false) (reorderArgs := false) : TranslateEnvT (Option Expr) :=
- withLocalContext $ do
+def funPropagation?
+  (cf : Expr) (cargs : Array Expr) (skipPropCheck := false)
+  (reorderArgs := false) (resolveArgs := false) : TranslateEnvT (Option OptimizeStack) := do
   match cf with
   | Expr.const n _ =>
       if skipPropCheck then loop 0 cargs
@@ -140,12 +143,13 @@ def funPropagation? (cf : Expr) (cargs : Array Expr) (skipPropCheck := false) (r
 
   where
 
-    loop (idx : Nat) (args : Array Expr) : TranslateEnvT (Option Expr) := do
+    loop (idx : Nat) (args : Array Expr) : TranslateEnvT (Option OptimizeStack) := do
       if idx ≥ args.size then return none
       else if let some re ← diteCstProp? cf args idx then return re
       else if let some re ← matchCstProp? cf args idx then return re
       else loop (idx + 1) args
 
+    @[always_inline, inline]
     propagate (f : Expr) (n : Name) (args : Array Expr) : TranslateEnvT Bool := do
       if (← isCtorName n) then return true
       if (← allExplicitParamsAreCtor f args (funPropagation := true)) then return true
@@ -173,18 +177,22 @@ def funPropagation? (cf : Expr) (cargs : Array Expr) (skipPropCheck := false) (r
 
     /-- Implements dite over ctor rule -/
     @[always_inline, inline]
-    diteCstProp? (f : Expr) (args : Array Expr) (idxArg : Nat) : TranslateEnvT (Option Expr) := do
+    diteCstProp? (f : Expr) (args : Array Expr) (idxArg : Nat) : TranslateEnvT (Option OptimizeStack) := do
       -- NOTE: can't be an applied dite' function (e.g., applied to more than 4 arguments)
       if let some (dite_op, _psort, pcond, e1, e2) := dite'? args[idxArg]! then
         let pInfo ← getFunEnvInfo f
         -- NOTE: We here prefer to instantiate the generic type kept in FunEnvInfo instead
         -- of calling inferTypeEnv as the latter is costly.
         -- NOTE: FunEnvInfo has already been added in the cache at this stage.
-        let retType := inferAppType pInfo.type args
+        let retType ← mkExpr (inferAppType pInfo.type args)
         let e1' ← pushFunInDIteExpr f args idxArg pcond e1
         let e2' ← pushFunInDIteExpr f args idxArg (mkApp (mkConst ``Not) pcond) e2
         -- NOTE: we also need to set the sort type for the pulled dite' to meet the function's return type
-        return (mkApp4 dite_op retType pcond e1' e2')
+        let dite_args := #[retType, pcond, e1', e2']
+        let fInfo ← getFunEnvInfo dite_op
+        if resolveArgs then
+          return some (.AppOptimizeImplicitArgs dite_op dite_args 0 0 4 fInfo)
+        else return some (.AppOptimizeExplicitArgs dite_op dite_args 2 4 fInfo none)
       else return none
 
     updateRhsWithFun
@@ -194,7 +202,7 @@ def funPropagation? (cf : Expr) (cargs : Array Expr) (skipPropCheck := false) (r
 
     /-- Implements match over ctor rule -/
     @[always_inline, inline]
-    matchCstProp? (f : Expr) (args : Array Expr) (idxArg : Nat) : TranslateEnvT (Option Expr) := do
+    matchCstProp? (f : Expr) (args : Array Expr) (idxArg : Nat) : TranslateEnvT (Option OptimizeStack) := do
       if let some argInfo ← isMatcher? args[idxArg]!.getAppFn then
         -- NOTE: can't be an applied match (e.g., applied to more argInfo.mInfo.arity arguments)
         let pargs := args[idxArg]!.getAppArgs
@@ -205,14 +213,18 @@ def funPropagation? (cf : Expr) (cargs : Array Expr) (skipPropCheck := false) (r
           -- NOTE: We here prefer to instantiate the generic type kept in FunEnvInfo instead
           -- of calling inferTypeEnv as the latter is costly.
           -- NOTE: FunEnvInfo has already been added in the cache at this stage.
-          let retType := inferAppType pInfo.type args
+          let retType ← mkExpr (inferAppType pInfo.type args)
           let alts ← getMatchAlts pargs argInfo
           -- NOTE: we also need to set the return type for pulled over match to meet the function's return type
           let mut pargs ← pargs.modifyM idxType (updateMatchReturnType retType)
           for i in [argInfo.getFirstAltPos : argInfo.arity] do
             let altIdx := i - argInfo.getFirstAltPos
             pargs ← pargs.modifyM i (updateRhsWithFun f args idxArg alts[altIdx]!.getNumHeadForalls)
-          return (mkAppN argInfo.nameExpr pargs)
+          let fInfo ← getFunEnvInfo argInfo.nameExpr
+          if resolveArgs then
+            return some (.AppOptimizeImplicitArgs argInfo.nameExpr pargs 0 0 argInfo.arity fInfo)
+          else
+            return some (.AppOptimizeExplicitArgs argInfo.nameExpr pargs argInfo.getFirstAltPos argInfo.arity fInfo argInfo)
       else return none
 
 end Blaster.Optimize

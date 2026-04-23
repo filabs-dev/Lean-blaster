@@ -1980,6 +1980,52 @@ elab "diteFalseEqCondUnchanged_13" : term => return diteFalseEqCondUnchanged_13
   ∀ (c : Bool) (p q : Prop) (f : !c → Prop → Prop),
     (if h : !c then f h p else q) = ((true = c → q) ∧ ∀ (h : !c), f h p) ===> True
 
+-- ∀ (c : Prop) (p q : Prop) (f : c → Prop → Prop) (g : ¬ c → Prop → Prop) [Decidable c],
+--   (if h : c then f h p else g h q) ===>
+--   ∀ (c : Prop) (p q : Prop) (f : c → Prop → Prop) (g : ¬ c → Prop → Prop),
+--     (∀ (h : c), f h p) ∧ (∀ (h : ¬ c), g h q)
+#testOptimize [ "DIteToPropExpr_41" ]
+  ∀ (c : Prop) (p q : Prop) (f : c → Prop → Prop) (g : ¬ c → Prop → Prop) [Decidable c],
+    (if h : c then f h p else g h q) ===>
+    ∀ (c : Prop) (p q : Prop) (f : c → Prop → Prop) (g : ¬ c → Prop → Prop),
+      (∀ (h : c), f h p) ∧ (∀ (h : ¬ c), g h q)
+
+-- ∀ (c : Prop) [Decidable c], (if h : c then True else False) ===>
+-- ∀ (c : Prop), c
+#testOptimize [ "DIteToPropExpr_42" ]
+  ∀ (c : Prop) [Decidable c], (if _h : c then True else False) ===>
+  ∀ (c : Prop), c
+
+-- ∀ (c : Prop) [Decidable c], (if h : c then False else True) ===>
+-- ∀ (c : Prop), ¬ c
+#testOptimize [ "DIteToPropExpr_43" ]
+  ∀ (c : Prop) [Decidable c], (if _h : c then False else True) ===>
+  ∀ (c : Prop), ¬ c
+
+-- ∀ (c p : Prop) (f : ¬ c → Prop → Prop) [Decidable c], (if h : c then c else f h p) ===>
+-- ∀ (c p : Prop) (f : ¬ c → Prop → Prop) (h : ¬ c), f h p
+#testOptimize [ "DIteToPropExpr_44" ]
+  ∀ (c p : Prop) (f : ¬ c → Prop → Prop) [Decidable c], (if h : c then c else f h p) ===>
+  ∀ (c p : Prop) (f : ¬ c → Prop → Prop) (h : ¬ c), f h p
+
+-- ∀ (c p : Prop) (f : c → Prop → Prop) [Decidable c], (if h : c then f h p else c) ===>
+-- ∀ (c p : Prop) (f : c → Prop → Prop), c ∧ (∀ (h : c), f h p)
+#testOptimize [ "DIteToPropExpr_45" ]
+  ∀ (c p : Prop) (f : c → Prop → Prop) [Decidable c], (if h : c then f h p else c) ===>
+  ∀ (c p : Prop) (f : c → Prop → Prop), c ∧ (∀ (h : c), f h p)
+
+-- ∀ (c p : Prop) (f : c → Prop → Prop) [Decidable c], (if h : c then f h p else ¬ c) ===>
+-- ∀ (c p : Prop) (f : c → Prop → Prop) (h : c), f h p
+#testOptimize [ "DIteToPropExpr_46" ]
+  ∀ (c p : Prop) (f : c → Prop → Prop) [Decidable c], (if h : c then f h p else ¬ c) ===>
+  ∀ (c p : Prop) (f : c → Prop → Prop) (h : c), f h p
+
+-- ∀ (c p : Prop) (f : ¬ c → Prop → Prop) [Decidable c], (if h : c then ¬ c else f h p) ===>
+-- ∀ (c p : Prop) (f : ¬ c → Prop → Prop), ¬ c ∧ ∀ (h : ¬ c), f h p
+#testOptimize [ "DIteToPropExpr_47" ]
+  ∀ (c p : Prop) (f : ¬ c → Prop → Prop) [Decidable c], (if h : c then ¬ c else f h p) ===>
+  ∀ (c p : Prop) (f : ¬ c → Prop → Prop), ¬ c ∧ ∀ (h : ¬ c), f h p
+
 
 /-! Test cases to ensure that simplification rule
       `dite c (fun h : c => e1) (fun h : ¬ c => e2)` ==> (c → e1) ∧ (¬ c → e2) (if Type(e1) = Prop)`
