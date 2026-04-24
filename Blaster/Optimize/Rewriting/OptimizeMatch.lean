@@ -132,14 +132,14 @@ partial def isPatternMatch (lhs : Expr) (rhs : Expr) : TranslateEnvT MatchResult
  if exprEq lhs rhs then return .UnifyMatch
  else
   match lhs, rhs with
-  | Expr.mvar v, _ =>
+  | Expr.mvar _, _ =>
       -- assign mvar with rhs
-      v.assign rhs
+      assignMVar lhs rhs
       return .UnifyMatch
 
   | Expr.app (Expr.app (Expr.app (Expr.app (Expr.const ``namedPattern _) _t) pn) pe) _ph, _ =>
        -- assigning named pattern mvars
-       pn.mvarId!.assign (getNamedPatternExpr pe)
+       assignMVar pn (getNamedPatternExpr pe)
        isPatternMatch pe rhs
 
   | Expr.lit l1, Expr.lit l2 => if l1 == l2 then return .UnifyMatch else return .NoMatch
@@ -219,12 +219,6 @@ partial def isPatternMatch (lhs : Expr) (rhs : Expr) : TranslateEnvT MatchResult
 
 
 @[always_inline, inline]
-def isNoMatchResult (x : MatchResult) : Bool :=
-  match x with
-  | .NoMatch => true
-  | _ => false
-
-@[always_inline, inline]
 def isUnifyMatchResult (x : MatchResult) : Bool :=
   match x with
   | .UnifyMatch => true
@@ -251,18 +245,27 @@ def isPotentialMatchResult (x : MatchResult) : Bool :=
           - return `none`
     Assume that `m` is a match expression.
 -/
-def reduceMatch? (f : Expr) (args : Array Expr) (mInfo : MatchInfo) (resolveArgs := false) : TranslateEnvT (Option Expr) := do
+def reduceMatch? (_f : Expr) (args : Array Expr) (mInfo : MatchInfo) (resolveArgs := false) : TranslateEnvT (Option BetaLambdaResult) := do
  let args := resolveArgsWithEqualityStack args (← get).optEnv.hypothesisContext.equalityMap
  if !(← allMatchDiscrsAreCtor args mInfo.getFirstDiscrPos mInfo.getFirstAltPos) then return none
- let m := mkAppN f args
- let useCache := !m.hasMVar
- if useCache then
-   match (← get).optEnv.whnfCache.get? m with
-   | some b => return b
-   | none => tryReduceAndCache m args useCache
- else tryReduceAndCache m args useCache
+ tryReduction? args
+ -- let m := mkAppN f args
+ -- let useCache := !m.hasMVar
+ -- if useCache then
+ --   match (← get).optEnv.whnfCache.get? m with
+ --   | some b => return b
+ --   | none => tryReduceAndCache m args useCache
+ -- else tryReduceAndCache m args useCache
 
    where
+    instantiateUnifiedMVars (mvars : Array Expr) (idx : Nat) (stop : Nat) (mAssignments : MVarAssignments) : Array Expr :=
+     if idx ≥ stop then mvars
+     else
+       match mAssignments.get? mvars[idx]! with
+       | some v =>
+           let mvars := mvars.set! idx v
+           instantiateUnifiedMVars mvars (idx + 1) stop mAssignments
+       | none => instantiateUnifiedMVars mvars (idx + 1) stop mAssignments
 
     visit_discrs?
       (lhs : Array Expr) (args : Array Expr)
@@ -279,7 +282,7 @@ def reduceMatch? (f : Expr) (args : Array Expr) (mInfo : MatchInfo) (resolveArgs
     visit_alts?
       (args : Array Expr) (alts : Array Expr)
       (idx : Nat) (stop : Nat) (isPrevPotentialMatch : Bool) :
-      TranslateEnvT (Option Expr) := do
+      TranslateEnvT (Option BetaLambdaResult) := do
       if idx ≥ stop then return none
       else
         let altIdx := idx - mInfo.getFirstAltPos
@@ -287,25 +290,25 @@ def reduceMatch? (f : Expr) (args : Array Expr) (mInfo : MatchInfo) (resolveArgs
         let lhs := altsMeta.instExpr.getAppArgs
         let matchHit ← visit_discrs? lhs args mInfo.getFirstDiscrPos (mInfo.getFirstDiscrPos + mInfo.numDiscrs) .UnifyMatch
         if isUnifyMatchResult matchHit && !isPrevPotentialMatch then
-          let r ← instantiateMVars $ betaLambda args[idx]! altsMeta.mvarArgs
+          let betaRes ← betaLambdaEnv args[idx]! altsMeta.mvarArgs (unifiedMVars := true)
           -- check if match applied to extra arguments
           let extra_args := args.extract mInfo.arity args.size
           if extra_args.isEmpty
-          then return r
-          else return mkAppN r extra_args
+          then return betaRes
+          else return some {betaRes with betaReduced := mkAppN betaRes.betaReduced extra_args}
         else visit_alts? args alts (idx + 1) stop (isPrevPotentialMatch || isPotentialMatchResult matchHit)
 
     @[always_inline, inline]
-    tryReduction? (args : Array Expr) : TranslateEnvT (Option Expr) := do
+    tryReduction? (args : Array Expr) : TranslateEnvT (Option BetaLambdaResult) := do
       let alts ← getMatchAlts args mInfo
       visit_alts? args alts mInfo.getFirstAltPos mInfo.arity false
 
-    @[always_inline, inline]
-    tryReduceAndCache (m : Expr) (args : Array Expr) (useCache : Bool) : TranslateEnvT (Option Expr) := do
-       let res ← tryReduction? args
-       unless !useCache do
-         updateWhnfCache m res
-       return res
+    -- @[always_inline, inline]
+    -- tryReduceAndCache (m : Expr) (args : Array Expr) (useCache : Bool) : TranslateEnvT (Option Expr) := do
+    --    let res ← tryReduction? args
+    --    unless !useCache do
+    --      updateWhnfCache m res
+    --    return res
 
     allMatchDiscrsAreCtor (args : Array Expr) (idx : Nat) (stop : Nat) : TranslateEnvT Bool := do
      if idx ≥ stop then return true
@@ -469,7 +472,7 @@ def constMatchPropagation?
 def matchReduction? (f : Expr) (args : Array Expr) (mInfo : MatchInfo) (matchToIte := false) (resolveArgs := false) : TranslateEnvT (Option OptimizeStack) :=
   withLocalContext $ do
     -- try match reduction first
-    if let some r ← reduceMatch? f args mInfo resolveArgs then return some (.InitOptimizeExpr r)
+    if let some r ← reduceMatch? f args mInfo resolveArgs then return some (.InitOptimizeExpr r.betaReduced r.prevMVarIdDecls)
     -- try to apply match constant propagation rules
     if let some r ← constMatchPropagation? f args mInfo resolveArgs then return r
     if matchToIte then

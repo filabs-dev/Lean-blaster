@@ -109,6 +109,7 @@ abbrev MatchNotEqPatternMap := Std.HashMap Lean.Expr NotEqPatterns  -- with key 
 abbrev EqualityMap := Std.HashMap PtrExpr Lean.Expr -- with key corresponding to expression to be replaced.
 abbrev BetaLambdaMap := Std.HashMap (Lean.Expr × Nat) BetaLambda -- with Nat corresponding to number of args applied to lambda expression.
 abbrev ForallMetaMap := Std.HashMap Lean.Expr ForallMeta
+abbrev MVarAssignments := Std.HashMap Lean.Expr Lean.Expr
 
 /-- Type to keep hypothesis context -/
 structure HypothesisContext where
@@ -123,7 +124,7 @@ structure HypothesisContext where
       (see `addHypotheses` function and `optimizeForall` rule).
   -/
   hypothesisMap : HypothesisMap
-  /-- Map track of equality introduced by implications/ite/match.
+  /-- Map keeping track of equality introduced by implications/ite/match.
       An entry in this map is expected to be one of the following forms:
         - fv := Expr
         - Expr := C
@@ -327,22 +328,22 @@ private def mkSharedExpr : SharedExpr :=
 
 instance : Inhabited MemoizeEnv where
   default :=
-  { isRecFunCache := Std.HashMap.emptyWithCapacity,
-    isInstanceCache := Std.HashMap.emptyWithCapacity,
+  { isRecFunCache := Std.HashMap.emptyWithCapacity 1024,
+    isInstanceCache := Std.HashMap.emptyWithCapacity 1024,
     isClassCache := Std.HashMap.emptyWithCapacity 1024,
-    getMatcherCache := Std.HashMap.emptyWithCapacity,
+    getMatcherCache := Std.HashMap.emptyWithCapacity 123,
     getConstInfoCache := Std.HashMap.emptyWithCapacity 1024,
     inferTypeCache := Std.HashMap.emptyWithCapacity 1024,
-    isMatcherCache := Std.HashMap.emptyWithCapacity,
-    isPartialCache := Std.HashMap.emptyWithCapacity,
-    getFunEnvInfoCache := Std.HashMap.emptyWithCapacity 123,
-    getFunBodyCache := Std.HashMap.emptyWithCapacity 123,
+    isMatcherCache := Std.HashMap.emptyWithCapacity 1024,
+    isPartialCache := Std.HashMap.emptyWithCapacity 1024,
+    getFunEnvInfoCache := Std.HashMap.emptyWithCapacity 1024,
+    getFunBodyCache := Std.HashMap.emptyWithCapacity 1024,
     isPropCache := Std.HashMap.emptyWithCapacity 1024,
-    isMatchToIte := Std.HashMap.emptyWithCapacity,
-    isNotFunCache := Std.HashMap.emptyWithCapacity,
+    isMatchToIte := Std.HashMap.emptyWithCapacity 123,
+    isNotFunCache := Std.HashMap.emptyWithCapacity 1024,
     matchAltsCache := Std.HashMap.emptyWithCapacity,
-    betaLambdaCache := Std.HashMap.emptyWithCapacity
-    forallMetaCache := Std.HashMap.emptyWithCapacity
+    betaLambdaCache := Std.HashMap.emptyWithCapacity 1024
+    forallMetaCache := Std.HashMap.emptyWithCapacity 1024
     sharedExpr := mkSharedExpr
   }
 
@@ -426,6 +427,11 @@ structure OptimizeEnv where
   /-- local declaration context -/
   ctx : LocalDeclContext
 
+  /-- MVar assignment map using only during beta-reduction and unification. -/
+  mAssignments : MVarAssignments
+
+initialize contextId : IO.Ref UInt64 ← IO.mkRef (0 : UInt64)
+
 
 instance : Inhabited OptimizeEnv where
   default :=
@@ -495,10 +501,11 @@ instance : Inhabited OptimizeEnv where
      recFunMap := Std.HashMap.emptyWithCapacity,
      hypothesisContext := default,
      matchInContext := Std.HashMap.emptyWithCapacity,
-     memCache
+     memCache,
      options := default,
      restart := false,
-     ctx := default
+     ctx := default,
+     mAssignments := Std.HashMap.emptyWithCapacity 1024
    }
 
 
@@ -704,24 +711,29 @@ def getAppFnWithArgsAux : Expr → Array Expr → Nat → (Expr × Array Expr)
 
 /-- Update global rewrite cache with `a := b`. -/
 @[inline] def updateGlobalRewriteCache (a : Expr) (b : Expr) : TranslateEnvT Unit :=
-  modifyOptEnv fun ⟨globalRewriteCache, o2, o3, o4, o5, o6, o7, o8, o9, o10, o11, o12, o13, o14⟩ =>
-                   ⟨globalRewriteCache.insert a b, o2, o3, o4, o5, o6, o7, o8, o9, o10, o11, o12, o13, o14⟩
+  modifyOptEnv fun ⟨globalRewriteCache, o2, o3, o4, o5, o6, o7, o8, o9, o10, o11, o12, o13, o14, o15⟩ =>
+                   ⟨globalRewriteCache.insert a b, o2, o3, o4, o5, o6, o7, o8, o9, o10, o11, o12, o13, o14, o15⟩
 
 /-- Update local rewrite cache with `a := b`. -/
 @[inline] def updateLocalRewriteCache (a : Expr) (b : Expr) : TranslateEnvT Unit := do
-  modifyOptEnv fun ⟨o1, localRewriteCache, o3, o4, o5, o6, o7, o8, o9, o10, o11, o12, o13, o14⟩ =>
-                   ⟨o1, localRewriteCache.insert a b, o3, o4, o5, o6, o7, o8, o9, o10, o11, o12, o13, o14⟩
+  modifyOptEnv fun ⟨o1, localRewriteCache, o3, o4, o5, o6, o7, o8, o9, o10, o11, o12, o13, o14, o15⟩ =>
+                   ⟨o1, localRewriteCache.insert a b, o3, o4, o5, o6, o7, o8, o9, o10, o11, o12, o13, o14, o15⟩
+
+/-- Update both global and local rewrite caches with `a := b`. -/
+@[inline] def updateRewriteCaches (a : Expr) (b : Expr) : TranslateEnvT Unit :=
+  modifyOptEnv fun ⟨globalRewriteCache, localRewriteCache, o3, o4, o5, o6, o7, o8, o9, o10, o11, o12, o13, o14, o15⟩ =>
+                   ⟨globalRewriteCache.insert a b, localRewriteCache.insert a b, o3, o4, o5, o6, o7, o8, o9, o10, o11, o12, o13, o14, o15⟩
 
 /-- Update synthesize decidable instance cache with `a := b`. -/
 @[always_inline, inline]
 def updateSynthCache (a : Expr) (b : Option Expr) : TranslateEnvT Unit := do
-  modifyOptEnv fun ⟨o1, o2, synthInstanceCache, o4, o5, o6, o7, o8, o9, o10, o11, o12, o13, o14⟩ =>
-                   ⟨o1, o2, synthInstanceCache.insert a b, o4, o5, o6, o7, o8, o9, o10, o11, o12, o13, o14⟩
+  modifyOptEnv fun ⟨o1, o2, synthInstanceCache, o4, o5, o6, o7, o8, o9, o10, o11, o12, o13, o14, o15⟩ =>
+                   ⟨o1, o2, synthInstanceCache.insert a b, o4, o5, o6, o7, o8, o9, o10, o11, o12, o13, o14, o15⟩
 
 @[always_inline, inline]
 def updateHypothesis (h : HypothesisContext) (localCache : RewriteCacheMap) : TranslateEnvT Unit :=
-  modifyOptEnv fun ⟨o1, _, o3, o4, o5, o6, o7, o8, _, o10, o11, o12, o13, o14⟩ =>
-                   ⟨o1, localCache, o3, o4, o5, o6, o7, o8, h, o10, o11, o12, o13, o14⟩
+  modifyOptEnv fun ⟨o1, _, o3, o4, o5, o6, o7, o8, _, o10, o11, o12, o13, o14, o15⟩ =>
+                   ⟨o1, localCache, o3, o4, o5, o6, o7, o8, h, o10, o11, o12, o13, o14, o15⟩
 
 @[always_inline, inline]
 def updateMatchContext
@@ -729,50 +741,59 @@ def updateMatchContext
   (localCache : RewriteCacheMap) : TranslateEnvT Unit :=
   match hopt with
   | some eqMap =>
-         modifyOptEnv fun ⟨o1, _, o3, o4, o5, o6, o7, o8, ⟨hypothesisMap, _⟩, _, o11, o12, o13, o14⟩ =>
-                          ⟨o1, localCache, o3, o4, o5, o6, o7, o8, ⟨hypothesisMap, eqMap⟩, mcontext, o11, o12, o13, o14⟩
+         modifyOptEnv fun ⟨o1, _, o3, o4, o5, o6, o7, o8, ⟨hypothesisMap, _⟩, _, o11, o12, o13, o14, o15⟩ =>
+                          ⟨o1, localCache, o3, o4, o5, o6, o7, o8, ⟨hypothesisMap, eqMap⟩, mcontext, o11, o12, o13, o14, o15⟩
   | none =>
-         modifyOptEnv fun ⟨o1, _, o3, o4, o5, o6, o7, o8, o9, _, o11, o12, o13, o14⟩ =>
-                          ⟨o1, localCache, o3, o4, o5, o6, o7, o8, o9, mcontext, o11, o12, o13, o14⟩
+         modifyOptEnv fun ⟨o1, _, o3, o4, o5, o6, o7, o8, o9, _, o11, o12, o13, o14, o15⟩ =>
+                          ⟨o1, localCache, o3, o4, o5, o6, o7, o8, o9, mcontext, o11, o12, o13, o14, o15⟩
 
 @[always_inline, inline]
 def updateLocalContext (h : LocalDeclContext) : TranslateEnvT Unit :=
-  modifyOptEnv fun ⟨o1, o2, o3, o4, o5, o6, o7, o8, o9, o10, o11, o12, o13, _⟩ =>
-                   ⟨o1, o2, o3, o4, o5, o6, o7, o8, o9, o10, o11, o12, o13, h⟩
+  modifyOptEnv fun ⟨o1, o2, o3, o4, o5, o6, o7, o8, o9, o10, o11, o12, o13, _, o15⟩ =>
+                   ⟨o1, o2, o3, o4, o5, o6, o7, o8, o9, o10, o11, o12, o13, h, o15⟩
+
+@[always_inline, inline]
+def assignMVar (mvar : Expr) (val : Expr) : TranslateEnvT Unit :=
+  modifyOptEnv fun ⟨o1, o2, o3, o4, o5, o6, o7, o8, o9, o10, o11, o12, o13, o14, mAssignments⟩ =>
+                   ⟨o1, o2, o3, o4, o5, o6, o7, o8, o9, o10, o11, o12, o13, o14, mAssignments.insert mvar val⟩
 
 @[always_inline, inline]
 def updateWhnfCache (e : Expr) (res : Option Expr) : TranslateEnvT Unit :=
-  modifyOptEnv fun ⟨o1, o2, o3, whnfCache, o5, o6, o7, o8, o9, o10, o11, o12, o13, o14⟩ =>
-                   ⟨o1, o2, o3, whnfCache.insert e res, o5, o6, o7, o8, o9, o10, o11, o12, o13, o14⟩
+  modifyOptEnv fun ⟨o1, o2, o3, whnfCache, o5, o6, o7, o8, o9, o10, o11, o12, o13, o14, o15⟩ =>
+                   ⟨o1, o2, o3, whnfCache.insert e res, o5, o6, o7, o8, o9, o10, o11, o12, o13, o14, o15⟩
 
 @[inline] def updateMatchCache (t : Expr) (res : Expr) : TranslateEnvT Unit :=
-  modifyOptEnv fun ⟨o1, o2, o3, o4, matchCache, o6, o7, o8, o9, o10, o11, o12, o13, o14⟩ =>
-                   ⟨o1, o2, o3, o4, matchCache.insert t res, o6, o7, o8, o9, o10, o11, o12, o13, o14⟩
+  modifyOptEnv fun ⟨o1, o2, o3, o4, matchCache, o6, o7, o8, o9, o10, o11, o12, o13, o14, o15⟩ =>
+                   ⟨o1, o2, o3, o4, matchCache.insert t res, o6, o7, o8, o9, o10, o11, o12, o13, o14, o15⟩
 
 /-- Add an instance recursive application (see function `getInstApp`) to
     the visited recursive function cache.
 -/
 @[inline] def cacheFunName (f : Expr) : TranslateEnvT Unit :=
- modifyOptEnv fun ⟨o1, o2, o3, o4, o5, o6, recFunCache, o8, o9, o10, o11, o12, o13, o14⟩ =>
-                  ⟨o1, o2, o3, o4, o5, o6, recFunCache.insert f, o8, o9, o10, o11, o12, o13, o14⟩
+ modifyOptEnv fun ⟨o1, o2, o3, o4, o5, o6, recFunCache, o8, o9, o10, o11, o12, o13, o14, o15⟩ =>
+                  ⟨o1, o2, o3, o4, o5, o6, recFunCache.insert f, o8, o9, o10, o11, o12, o13, o14, o15⟩
 
 /-- Remove an instance recursive application (see function `getInstApp`) from
     the visited recursive function cache.
 -/
 @[inline] def uncacheFunName (f : Expr) : TranslateEnvT Unit :=
- modifyOptEnv fun ⟨o1, o2, o3, o4, o5, o6, recFunCache, o8, o9, o10, o11, o12, o13, o14⟩ =>
-                  ⟨o1, o2, o3, o4, o5, o6, recFunCache.erase f, o8, o9, o10, o11, o12, o13, o14⟩
+ modifyOptEnv fun ⟨o1, o2, o3, o4, o5, o6, recFunCache, o8, o9, o10, o11, o12, o13, o14, o15⟩ =>
+                  ⟨o1, o2, o3, o4, o5, o6, recFunCache.erase f, o8, o9, o10, o11, o12, o13, o14, o15⟩
 
 /-- Given `f` which is either a function name expression or a fully/partially instantiated polymorphic function (see `getInstApp`),
     and `fbody` corresponding to `f`'s definition, update the recursive instance cache (i.e., `recFunInstCache`),
 -/
 @[inline] def updateRecFunInst (f : Expr) (fbody : Expr) : TranslateEnvT Unit := do
-  modifyOptEnv fun ⟨o1, o2, o3, o4, o5, recFunInstCache, o7, o8, o9, o10, o11, o12, o13, o14⟩ =>
-                   ⟨o1, o2, o3, o4, o5, recFunInstCache.insert f fbody, o7, o8, o9, o10, o11, o12, o13, o14⟩
+  modifyOptEnv fun ⟨o1, o2, o3, o4, o5, recFunInstCache, o7, o8, o9, o10, o11, o12, o13, o14, o15⟩ =>
+                   ⟨o1, o2, o3, o4, o5, recFunInstCache.insert f fbody, o7, o8, o9, o10, o11, o12, o13, o14, o15⟩
 
 @[inline] def updateRecFunMap (body : Expr) (f : Expr) : TranslateEnvT Unit := do
-  modifyOptEnv fun ⟨o1, o2, o3, o4, o5, o6, o7, recFunMap, o9, o10, o11, o12, o13, o14⟩ =>
-                   ⟨o1, o2, o3, o4, o5, o6, o7, recFunMap.insert body f, o9, o10, o11, o12, o13, o14⟩
+  modifyOptEnv fun ⟨o1, o2, o3, o4, o5, o6, o7, recFunMap, o9, o10, o11, o12, o13, o14, o15⟩ =>
+                   ⟨o1, o2, o3, o4, o5, o6, o7, recFunMap.insert body f, o9, o10, o11, o12, o13, o14, o15⟩
+
+@[always_inline, inline]
+def incContextId : IO Unit :=
+  contextId.modify (. + 1)
 
 /-- Return the current analysis Step -/
 @[always_inline, inline]
@@ -815,17 +836,17 @@ def getMatchContext : TranslateEnvT MatchNotEqPatternMap := do
 
 
 @[always_inline, inline]
-def mkLocalContext : TranslateEnvT LocalDeclContext := do
-  return { ctx := ← getLCtx, localInsts := ← getLocalInstances}
+def mkLocalContext : MetaM LocalDeclContext := do
+  return { ctx := ← getLCtx, localInsts := ← getLocalInstances }
 
 @[always_inline, inline]
 def withLocalContext (f : TranslateEnvT α) : TranslateEnvT α := do
-  let ⟨_, ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, ctx⟩⟩ ← get
+  let ctx := (← get).optEnv.ctx
   withLCtx ctx.ctx ctx.localInsts $ do f
 
 @[inline] def modifyMemCache (f : MemoizeEnv → MemoizeEnv) : TranslateEnvT Unit :=
-  modify fun ⟨s, ⟨o1, o2, o3, o4, o5, o6, o7, o8, o9, o10, o11, o12, o13, o14⟩⟩ =>
-             ⟨s, ⟨o1, o2, o3, o4, o5, o6, o7, o8, o9, o10, f o11, o12, o13, o14⟩⟩
+  modify fun ⟨s, ⟨o1, o2, o3, o4, o5, o6, o7, o8, o9, o10, o11, o12, o13, o14, o15⟩⟩ =>
+             ⟨s, ⟨o1, o2, o3, o4, o5, o6, o7, o8, o9, o10, f o11, o12, o13, o14, o15⟩⟩
 
 @[inline] def updateConstInfoCache (n : Name) (info : ConstantInfo) : TranslateEnvT Unit :=
   modifyMemCache fun ⟨m1, m2, m3, m4, getConstInfoCache, m6, m7, m8, m9, m10, m11, m12, m13, m14, m15, m16, m17⟩ =>
@@ -968,8 +989,7 @@ def mkExpr (a : Expr) (cacheResult := true) : TranslateEnvT Expr := do
    | some a' => return a'
    | none => do
        if cacheResult then
-         updateGlobalRewriteCache a a
-         updateLocalRewriteCache a a
+         updateRewriteCaches a a
        return a
 
 /-- Return `true` only when both hypothesisMap and matchInContext are empty and isRefHyp flag is not set -/
@@ -1265,15 +1285,13 @@ def mkIntOfNat : TranslateEnvT Expr :=
 def mkIntToNatOp : TranslateEnvT Expr :=
   return (← get).optEnv.memCache.sharedExpr.intToNat
 
-/-- `mkAppExpr f #[a₀, ..., aₙ]` constructs the application `f a₀ ... aₙ` and cache the result.
--/
+/-- `mkAppExpr f #[a₀, ..., aₙ]` constructs the application `f a₀ ... aₙ` and cache the result. -/
 def mkAppExpr (f : Expr) (args: Array Expr) : TranslateEnvT Expr :=
   mkExpr (mkAppN f args)
 
 /-- Return "==" Nat operator and cache result. -/
 def mkNatBEqOp : TranslateEnvT Expr :=
   return (← get).optEnv.memCache.sharedExpr.natBEqInst
-
 
 /-- Return the `≤` Nat operator and cache result. -/
 def mkNatLeOp : TranslateEnvT Expr :=
@@ -1286,7 +1304,6 @@ def mkNatLtOp : TranslateEnvT Expr :=
 /-- Return the `≤` Int operator and cache result. -/
 def mkIntLeOp : TranslateEnvT Expr :=
   return (← get).optEnv.memCache.sharedExpr.intLe
-
 
 /-- Return the `<` Int operator and cache result. -/
 def mkIntLtOp : TranslateEnvT Expr :=
@@ -1672,9 +1689,7 @@ def isInductiveTypeExpr (e : Expr) : TranslateEnvT Bool := do
 
 
 structure MVarIdDecl where
-  mvarId : MVarId
-  type : Expr
-  depth : Nat
+  mvar : Expr
   value : Expr
 deriving Inhabited
 
@@ -1697,10 +1712,13 @@ instance : HAppend (Option MVarIdDecls) (Option MVarIdDecls) (Option MVarIdDecls
 
 
 @[always_inline, inline]
-def getMVarValue (mvarId : MVarId) : TranslateEnvT Expr := do
-  match ← getExprMVarAssignment? mvarId with
+def getMVarValue (mvar : Expr) : TranslateEnvT Expr := do
+  match (← get).optEnv.mAssignments.get? mvar with
   | some v => return v
-  | none => throwEnvError "getMVarValue: assignment expected for meta variable {reprStr mvarId} !!!"
+  | none =>
+      match ← getExprMVarAssignment? mvar.mvarId! with
+      | some v => return v
+      | none => throwEnvError "getMVarValue: assignment expected for meta variable {reprStr mvar} !!!"
 
 
 @[always_inline, inline]
@@ -1709,15 +1727,12 @@ unsafe def getMVarDeclsImp (mvars : Array Expr) : TranslateEnvT MVarIdDecls := d
       if idx ≥ stop then return res
       else
          let m := mvars.uget idx lcProof
-         let ⟨_, _, t, depth, _, _, _, _⟩ ← m.mvarId!.getDecl
-         loop (idx + 1) stop (res.uset idx ⟨m.mvarId!, t, depth, ← getMVarValue m.mvarId!⟩ lcProof)
+         loop (idx + 1) stop (res.uset idx ⟨m, ← getMVarValue m⟩ lcProof)
   loop 0 mvars.usize (Array.replicate mvars.size default)
 
 @[implemented_by getMVarDeclsImp]
 def getMVarDecls (mvars : Array Expr) : TranslateEnvT MVarIdDecls :=
-  mvars.mapM (λ m => do
-               let ⟨_d1, _d2, t, depth, _d5, _d6, _d7, _d8⟩ ← m.mvarId!.getDecl
-               return ⟨m.mvarId!, t, depth, ← getMVarValue m.mvarId!⟩)
+  mvars.mapM (λ m => do return ⟨m, ← getMVarValue m⟩)
 
 /-- If `e` is a lambda expression, than "beta-reduce" it using assigned meta-variables w.r.t. `args` such that:
     - let types ← getLambdaBinderInstantiatedTypes e args
@@ -1740,34 +1755,49 @@ def getMVarDecls (mvars : Array Expr) : TranslateEnvT MVarIdDecls :=
          - return { betaReduced := betaExpr, prevMVarIdDecls := none }
 -/
 @[always_inline, inline]
-def betaLambdaEnv (e : Expr) (args : Array Expr) : TranslateEnvT BetaLambdaResult := do
-  let types := getLambdaBinderInstantiatedTypes e args
-  let betaRes ← getBetaReduce e types args
-  if types.size < args.size then
-     return { betaRes with betaReduced := mkAppN betaRes.betaReduced (args.extract types.size args.size) }
+def betaLambdaEnv (lam : Expr) (args : Array Expr) (unifiedMVars := false) : TranslateEnvT BetaLambdaResult := do
+  let nbParams := Expr.getNumHeadLambdas lam
+  let (lam', types) := generalizeLambda lam args
+  let betaRes ← getBetaReduce lam' types args
+  if nbParams < args.size then
+     return { betaRes with betaReduced := mkAppN betaRes.betaReduced (args.extract nbParams args.size) }
   else return betaRes
 
   where
     getBetaReduce (e : Expr) (types : Array Expr) (args : Array Expr) : TranslateEnvT BetaLambdaResult := do
-      let assignMVars' (mvars : Array Expr) (types : Array Expr) (val : Array Expr) : TranslateEnvT Unit := do
-       modifyMCtx fun ⟨depth, m2, m3, m4, decls, m6, m7, eAssignment, m9⟩ => Id.run do
-        let mut decls := decls
-        let mut eAssignment := eAssignment
-        for h : i in [:mvars.size] do
-          let mvarId := mvars[i].mvarId!
-          let ⟨d1, d2, _, _, d5, d6, d7, d8⟩ := decls.find! mvarId
-          decls := decls.insert mvarId ⟨d1, d2, types[i]!, depth, d5, d6, d7, d8⟩
-          eAssignment := eAssignment.insert mvarId val[i]!
-        return ⟨depth, m2, m3, m4, decls , m6, m7, eAssignment, m9⟩
+      let unifyMVarArg (mvarArg : Expr) (mAssignments : MVarAssignments) : Expr :=
+        if unifiedMVars then
+          match mAssignments.get? mvarArg with
+          | some v => v
+          | none => mvarArg
+        else mvarArg
+      let rec updateAssignments
+        (e : Expr) (mvars : Array Expr)
+        (val : Array Expr) (mAssignments : MVarAssignments)
+        (idx : Nat) (offset : Nat) : MVarAssignments :=
+        if offset ≥ val.size then mAssignments
+        else
+          match e with
+          | .lam _ _ b bi =>
+               if bi.isExplicit then
+                 let mAssignments := mAssignments.insert mvars[idx]! (unifyMVarArg val[offset]! mAssignments)
+                 updateAssignments b mvars val mAssignments (idx + 1) (offset + 1)
+               else updateAssignments b mvars val mAssignments idx (offset + 1)
+          | _ => mAssignments
+      let assignMVars' (mvars : Array Expr) (val : Array Expr) : TranslateEnvT Unit := do
+        modifyOptEnv
+          fun ⟨o1, o2, o3, o4, o5, o6, o7, o8, o9, o10, o11, o12, o13, o14, mAssignments⟩ =>
+            let mAssignments := updateAssignments lam mvars val mAssignments 0 0
+            ⟨o1, o2, o3, o4, o5, o6, o7, o8, o9, o10, o11, o12, o13, o14, mAssignments⟩
 
-      let assignMVars (mvars : Array Expr) (types : Array Expr) (val : Array Expr) : TranslateEnvT MVarIdDecls := do
+      let assignMVars (mvars : Array Expr) (val : Array Expr) : TranslateEnvT MVarIdDecls := do
         let decls ← getMVarDecls mvars
-        assignMVars' mvars types val
+        assignMVars' mvars val
         return decls
       match (← get).optEnv.memCache.betaLambdaCache.get? (e, types.size) with
       | some b =>
-          -- assign mvars with types and value
-          let decls ← assignMVars b.mvarArgs types args
+          -- assign mvars with value
+          let decls ← assignMVars b.mvarArgs args
           return {betaReduced := b.betaReduced, prevMVarIdDecls := decls}
       | none =>
           let mvars ← types.mapM (λ t => mkFreshExprMVar (some t))
@@ -1775,8 +1805,8 @@ def betaLambdaEnv (e : Expr) (args : Array Expr) : TranslateEnvT BetaLambdaResul
           -- update cache
           let betaDecl := { betaReduced := betaExpr, mvarArgs := mvars }
           updateBetaLambdaCache e types.size betaDecl
-          -- assign mvars with types and value
-          assignMVars' mvars types args
+          -- assign mvars with value
+          assignMVars' mvars args
           return {betaReduced := betaExpr, prevMVarIdDecls := none }
 
 

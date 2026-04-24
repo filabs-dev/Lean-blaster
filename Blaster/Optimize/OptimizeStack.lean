@@ -114,15 +114,18 @@ def restoreMVarDecls (optDecls : Option MVarIdDecls) : TranslateEnvT Unit :=
   match optDecls with
   | none => pure ()
   | some mdecls =>
-      modifyMCtx fun ⟨m1, m2, m3, m4, decls, m6, m7, eAssignment, m9⟩ => Id.run do
-        let mut decls := decls
-        let mut eAssignment := eAssignment
-        for h : i in [:mdecls.size] do
-          let d := mdecls[i]
-          let ⟨d1, d2, _, _, d5, d6, d7, d8⟩ := decls.find! d.mvarId
-          decls := decls.insert d.mvarId ⟨d1, d2, d.type, d.depth, d5, d6, d7, d8⟩
-          eAssignment := eAssignment.insert d.mvarId d.value
-        return ⟨m1, m2, m3, m4, decls, m6, m7, eAssignment, m9⟩
+      let rec updateAssignments
+        (idx : Nat) (stop : Nat) (mdecls : MVarIdDecls)
+        (mAssignments : MVarAssignments) : MVarAssignments :=
+        if idx ≥ stop then mAssignments
+        else
+          let d := mdecls[idx]!
+          let mAssignments := mAssignments.insert d.mvar d.value
+          updateAssignments (idx + 1) stop mdecls mAssignments
+      modifyOptEnv
+        fun ⟨o1, o2, o3, o4, o5, o6, o7, o8, o9, o10, o11, o12, o13, o14, mAssignments⟩ =>
+          let mAssignments := updateAssignments 0 mdecls.size mdecls mAssignments
+          ⟨o1, o2, o3, o4, o5, o6, o7, o8, o9, o10, o11, o12, o13, o14, mAssignments⟩
 
 def isInEqualityMap (e : Expr) : TranslateEnvT Expr := do
    match (← get).optEnv.hypothesisContext.equalityMap.get? e with
@@ -347,7 +350,7 @@ def stackContinuity (stack : List OptimizeStack) (optExpr : Expr) (skipCache := 
          if idx ≥ stop then return args
          else
            match args[idx]! with
-           | Expr.mvar mv => visit (idx + 1) stop (args.set! idx (← getMVarValue mv))
+           | e@(Expr.mvar _) => visit (idx + 1) stop (args.set! idx (← getMVarValue e))
            | _ => visit (idx + 1) stop args
       let rec visit'
           (idx : Nat) (offset : Nat) (stop : Nat)
@@ -356,7 +359,7 @@ def stackContinuity (stack : List OptimizeStack) (optExpr : Expr) (skipCache := 
          else
            let p := if idx < offset then extra_args[idx]! else args[idx - offset]!
            match p with
-           | Expr.mvar mv => visit' (idx + 1) offset stop extra_args args (pargs.push (← getMVarValue mv))
+           | e@(Expr.mvar _) => visit' (idx + 1) offset stop extra_args args (pargs.push (← getMVarValue e))
            | _ => visit' (idx + 1) offset stop extra_args args (pargs.push p)
       let extra_size := extra_args.size
       if extra_size == 0 then

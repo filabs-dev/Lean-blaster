@@ -575,9 +575,6 @@ def getLambdaBinderInstantiatedTypes (e : Expr) (args : Array Expr) : Array Expr
       | .lam _ t b bi =>
            if !bi.isExplicit then
              loop b (types.push args[i]!) (i + 1) stop
-              -- if args[i]!.isFVar then
-              --   loop b (types.push (← inferType args[i]!)) (i + 1) stop
-              -- else loop b (types.push args[i]!) (i + 1) stop
            else
              let t := t.instantiateRevRange 0 types.size types
              loop b (types.push t) (i + 1) stop
@@ -585,17 +582,19 @@ def getLambdaBinderInstantiatedTypes (e : Expr) (args : Array Expr) : Array Expr
     else types
   loop e (Array.emptyWithCapacity args.size) 0 args.size
 
-partial def generalizeLambda (e : Expr) (args : Array Expr) : Expr :=
-  let rec visit (idx : Nat) (stop : Nat) (e : Expr) : Expr :=
-    if idx ≥ stop then e
+partial def generalizeLambda (e : Expr) (args : Array Expr) : (Expr × Array Expr) :=
+  let rec visit (idx : Nat) (stop : Nat) (e : Expr) (types : Array Expr) : (Expr × Array Expr) :=
+    if idx ≥ stop then (e, types)
     else
       match e with
-      | Expr.lam n t b bi =>
-         if !bi.isExplicit then
-           Expr.lam n t (visit (idx + 1) stop b) bi
-         else visit (idx + 1) stop (instantiate1' b args[idx]!)
-      | _ => e
-  visit 0 args.size e
+      | Expr.lam _n t b bi =>
+         if bi.isExplicit then
+           let types := types.push t
+           let (b', types) := visit (idx + 1) stop b types
+           (Expr.updateLambda! e bi t b', types)
+         else visit (idx + 1) stop (instantiate1' b args[idx]!) types
+      | _ => (e, types)
+  visit 0 args.size e (Array.emptyWithCapacity args.size)
 
 /-- `(fun x => e) a` ==> `e[x/a]`. -/
 def headBeta' (e : Expr) : Expr :=

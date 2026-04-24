@@ -24,8 +24,8 @@ partial def optimizeExprAux (stack : List OptimizeStack) : TranslateEnvT Expr :=
               | Sum.inr e' => return e'
               | Sum.inl stack' => optimizeExprAux stack'
 
-          | Expr.mvar mv =>
-              optimizeExprAux (.InitOptimizeExpr (← getMVarValue mv) :: i_stack)
+          | Expr.mvar _ =>
+              optimizeExprAux (.InitOptimizeExpr (← getMVarValue e) :: i_stack)
 
           | Expr.sort l =>
               -- sort is used for Type u, Prop, etc
@@ -111,8 +111,8 @@ partial def optimizeExprAux (stack : List OptimizeStack) : TranslateEnvT Expr :=
             else
               -- applying choice reduction and match constant propagation to
               -- avoid optimizing unreachable rhs in match
-              -- only optimizing match discriminators first
-              optimizeExprAux (.MatchChoiceOptimizeDiscrs f args pInfo mInfo.getFirstDiscrPos mInfo :: xs)
+              -- only optimizing match return type and discriminators first
+              optimizeExprAux (.MatchChoiceOptimizeDiscrs f args pInfo (mInfo.getFirstDiscrPos - 1) mInfo :: xs)
          -- try to apply funPropagation to avoid optimizing ite/match multiple times
          else if let some r ← withLocalContext $ do funPropagation? f args (reorderArgs := true) (resolveArgs := true) then
            optimizeExprAux (r :: xs)
@@ -160,7 +160,7 @@ partial def optimizeExprAux (stack : List OptimizeStack) : TranslateEnvT Expr :=
          else optimizeExprAux (.InitOpaqueRecExpr f args :: xs)
        else if idx < pInfo.paramsInfo.size
             then if pInfo.paramsInfo[idx]!.isExplicit
-                 then optimizeExprAux (← optimizeExplicitArgs f args idx stopIdx pInfo mInfo stack xs)
+                 then optimizeExprAux (← optimizeExplicitArgs f args idx mInfo stack)
                  else optimizeExprAux (.AppOptimizeExplicitArgs f args (idx + 1) stopIdx pInfo mInfo :: xs)
             else optimizeExprAux (.InitOptimizeExpr args[idx]! :: stack)
 
@@ -198,7 +198,6 @@ partial def optimizeExprAux (stack : List OptimizeStack) : TranslateEnvT Expr :=
   | _ => throwEnvError "optimizeExprAux: unexpected optimize stack continuity {reprStr stack} !!!"
 
   where
-
     @[always_inline, inline]
     finalizeNonFunApp (f : Expr) (args : Array Expr) (stack : List OptimizeStack) : TranslateEnvT OptimizeContinuity := do
       if ← isCtorExpr f
@@ -233,14 +232,13 @@ partial def optimizeExprAux (stack : List OptimizeStack) : TranslateEnvT Expr :=
     optimizeDiteArg (e : Expr) (stack : List OptimizeStack) : TranslateEnvT (List OptimizeStack) := do
       match e with
       | Expr.lam n t b bi => return optimizeLambda n t b bi stack (inDite := true)
-      | Expr.mvar mvarId => optimizeDiteArg (← getMVarValue mvarId) stack
+      | Expr.mvar _ => optimizeDiteArg (← getMVarValue e) stack
       | _ => return .InitOptimizeExpr e :: stack
 
     @[always_inline, inline]
     optimizeExplicitArgs
-      (f : Expr) (args : Array Expr) (idx : Nat) (stopIdx : Nat)
-      (pInfo : FunEnvInfo) (mInfo : Option MatchInfo) (stack : List OptimizeStack)
-      (nxtStack : List OptimizeStack) : TranslateEnvT (List OptimizeStack) := withLocalContext $ do
+      (f : Expr) (args : Array Expr) (idx : Nat) (mInfo : Option MatchInfo)
+      (stack : List OptimizeStack) : TranslateEnvT (List OptimizeStack) := withLocalContext $ do
       if isBlasterDiteConst f then
          -- NOTE: optimization on Blaster.dite' cond already performed at this stage
          -- and idx starts as from 2 (see continuation for DiteChoiceWaitForCond)
@@ -250,9 +248,7 @@ partial def optimizeExprAux (stack : List OptimizeStack) : TranslateEnvT Expr :=
       else if let some argInfo := mInfo then
          -- NOTE: optimization on discriminators already performed at this stage
          -- and idx starts as from getFirstDiscrPos (see continuation for MatchChoiceOptimizeDiscrs).
-         if idx >= argInfo.getFirstDiscrPos && idx < argInfo.getFirstAltPos then
-           return (.AppOptimizeExplicitArgs f args (idx + 1) stopIdx pInfo mInfo :: nxtStack)
-         else if idx >= argInfo.getFirstAltPos && idx < argInfo.arity then
+         if idx >= argInfo.getFirstAltPos && idx < argInfo.arity then
            optimizeMatchAlt args argInfo idx args[idx]! stack
          else return (.InitOptimizeExpr args[idx]! :: stack)
       else return (.InitOptimizeExpr args[idx]! :: stack)
