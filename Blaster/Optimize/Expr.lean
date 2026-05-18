@@ -30,6 +30,17 @@ instance : Coe Expr PtrExpr where
 @[inline] def nameEq (n1 : Name) (n2 : Name) : Bool :=
   unsafe ptrEq n1 n2
 
+
+def getAppFnWithArgsAux : Expr → Array Expr → Nat → (Expr × Array Expr)
+  | Expr.app f a, as, i => getAppFnWithArgsAux f (as.set! i a) (i-1)
+  | f,       as, _ => (f, as)
+
+/-- Return a function and its arguments -/
+@[always_inline, inline] def getAppFnWithArgs (e : Expr) : (Expr × Array Expr) :=
+  let dummy := mkSort levelZero
+  let nargs := e.getAppNumArgs
+  getAppFnWithArgsAux e (Array.replicate nargs dummy) (nargs-1)
+
 /--
 `mkAppNWithSetAt f #[a₀, ..., aₙ] i e` constructs the application `f a₀ a₁ aᵢ₋₁ e ... aₙ`.
 -/
@@ -117,6 +128,12 @@ def isTypeUniverse : Expr → Bool
 | Expr.sort u => u != .zero
 | _ => false
 
+/-- Return the body in a sequence of forall / lambda. -/
+def getForallLambdaBody (e : Expr) : Expr :=
+ match e with
+ | Expr.lam _ _ b _ => getForallLambdaBody b
+ | Expr.forallE _ _ b .. => getForallLambdaBody b
+ | _ => e
 
 /-- If the `e` is a sequence of lambda `fun x₁ => fun x₂ => ... fun xₙ => b`,
     return `b`. Otherwise return `e`.
