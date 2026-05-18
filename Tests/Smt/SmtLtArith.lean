@@ -110,5 +110,7 @@ namespace Test.SmtLtArith
 #blaster (gen-cex: 0) (solve-result: 1) [∀ (x y z : Int), 0 < z → x < x + y]
 #blaster (gen-cex: 0) (solve-result: 1) [∀ (x y z : Int), 0 < z → x < z + y]
 
+#blaster (only-optimize: 1) [∀ (x y : Int), Int.neg x < Int.neg y ↔ y < x]
+#blaster (only-optimize: 1) [∀ (x y : Nat), Int.ofNat x < Int.ofNat y ↔ x < y]
 
 end Test.SmtLtArith

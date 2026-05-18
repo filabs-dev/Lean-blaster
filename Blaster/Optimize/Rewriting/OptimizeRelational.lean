@@ -169,7 +169,7 @@ def natLtNorm? (op1 : Expr) (op2 : Expr) : TranslateEnvT (Option Expr) := do
  let some (e1, e2) := natAdd? op2 | return none
  let some 1 := isNatValue? e1 | return none
  setRestart
- return (mkApp (← mkPropNotOp) (← mkNatLtExpr e2 op1))
+ return mkApp (← mkPropNotOp) (← mkNatLtExpr e2 op1)
 
 
 /-- Given `op1` and `op2` corresponding to the operands for `LT.lt` such that,
@@ -251,6 +251,8 @@ def predCstLTInHyp (op1 : Expr) (op2 : Expr) : TranslateEnvT Bool := do
      - N1 < N2 ==> N1 "<" N2
      - N < e ==> False (if ¬ (N - 1 < e) := _ ∈ hypothesisContext.hypothesisMap ∧ Type(e) ∈ [Nat, Int])
      - e < 1 ==> 0 = e (if Type(e) = Nat)
+     - Int.neg e1 < Int.neg e2 ==> e2 < e1
+     - Int.ofNat e1 < Int.ofNat e2 ==> e1 < e2
      - a + b < a | b + a < a ==> False (if Type(a) = Nat)
      - N + e < e ==> False (if N > 0 ∧ Type(e) = Int)
      - N + e < e ==> True (if N < 0 ∧ Type(e) = Int)
@@ -275,6 +277,10 @@ def predCstLTInHyp (op1 : Expr) (op2 : Expr) : TranslateEnvT Bool := do
      - 0 < x + y ==> False (if Type (x) = Int ∧ ltZeroIntInHyps x ∧ leqZeroIntInHyps y)
      - 0 < x + y ==> False (if Type (x) = Int ∧ leqZeroIntInHyps x ∧ ltZeroIntInHyps y)
    The simplifications are only applied when isOpaqueRelational predicate is satisfied
+   NOTE: `LT.lt` is expected to be unfolded if isOpaqueRelational predicate is not satisfied.
+   However, unfolding will not be performed for class constraint [LT α] that does not have a defined instance
+   (see `getUnfoldFunDef?`).
+
    Assume that f = Expr.const ``LT.lt.
    Do nothing if operator is partially applied (i.e., args.size < 4)
 -/
@@ -293,6 +299,7 @@ def optimizeLT (f : Expr) (args: Array Expr) : TranslateEnvT Expr := do
  if let some r ← cstLTProp? op1 op2 then return r
  if ← predCstLTInHyp op1 op2 then return (← mkPropFalse)
  if (isOneNat op2) then return (← mkNatEqExpr (← mkNatLitExpr 0) op1)
+ if let some r ← intCtorLTReduce? op1 op2 then return r
  if let some r ← intRelLeftReduce? op1 op2 then return r
  if let some r ← intRelRightReduce? op1 op2 then return r
  if let some r ← natRelLeftReduce? op1 op2 then return r
@@ -309,6 +316,23 @@ def optimizeLT (f : Expr) (args: Array Expr) : TranslateEnvT Expr := do
  return mkAppN f args
 
  where
+   /- Given `op1` and `op2` corresponding to the operands for `LT.lt`,
+       - When `op1 := Int.neg x` ∧ `op2 := Int.neg y`:
+          - return `y < x`
+      - When `op1 := Int.ofNat x` ∧ `op2 := Int.ofNat y`:
+          - return `x < y`
+      - Otherwise `none`.
+   -/
+   intCtorLTReduce? (op1 : Expr) (op2 : Expr) : TranslateEnvT (Option Expr) := do
+     match op1, op2 with
+     | Expr.app (Expr.const ``Int.neg _) e1, Expr.app (Expr.const ``Int.neg _) e2 =>
+         setRestart
+         return mkApp2 (← mkIntLtOp) e2 e1
+     | Expr.app (Expr.const ``Int.ofNat _) e1, Expr.app (Expr.const ``Int.ofNat _) e2 =>
+          setRestart
+          return mkApp2 (← mkNatLtOp) e1 e2
+     | _, _ => return none
+
    /-- Given `op1` and `op2` corresponding to the operands for `LT.lt` such that,
      `op1 := N1 + a`, `op2 := N2 + b` and Type(a) = Nat`:
        - return `some N1 "-" min(N1, N2) + a < N2 "-" min(N1, N2) + b`
@@ -350,6 +374,11 @@ def optimizeLT (f : Expr) (args: Array Expr) : TranslateEnvT Expr := do
      - e1 ≤ e2 ==> ¬ (e2 < e1)
 
    This normalization rule is applied only when isOpaqueRelational predicate is satisfied
+
+   NOTE: `LE.le` is expected to be unfolded if isOpaqueRelational predicate is not satisfied.
+   However, unfolding will not be performed for class constraint [LE α] that does not have a defined instance
+   (see `getUnfoldFunDef?`).
+
    Assume that f = Expr.const ``LE.le.
 -/
 def optimizeLE (f : Expr) (args: Array Expr) : TranslateEnvT Expr := do
@@ -365,13 +394,12 @@ def optimizeLE (f : Expr) (args: Array Expr) : TranslateEnvT Expr := do
    setRestart
    mkNotLtExpr le_type op2 op1
  else if args.size == 2 then
-   setRestart
    -- we need to return a lambda term here, i.e.,
    -- λ e1 e2 => ¬ (e2 < e1)
    let le_type := args[0]!
    let body ← mkNotLtExpr le_type (mkBVar 0) (mkBVar 1)
-   let lam1 := mkLambda `y BinderInfo.default le_type body
-   return mkLambda `x BinderInfo.default le_type lam1
+   let lam1 ← mkExpr (mkLambda `y BinderInfo.default le_type body)
+   mkExpr (mkLambda `x BinderInfo.default le_type lam1)
  else throwEnvError "optimizeLE: at least 2 arguments expected but got {reprStr args}"
 
  where

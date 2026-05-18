@@ -6,7 +6,6 @@ open Lean Meta
 
 namespace Blaster.Optimize
 
-abbrev UpdatedHypContext := Bool × HypothesisContext
 -- flag Bool is set to true only when the context has been updated.
 
 /-- Return `true` only when one of the following conditions is satisfied:
@@ -152,50 +151,87 @@ def leqZeroIntInHyps (e : Expr) : TranslateEnvT Bool := do
      let zero_lt ← mkIntLtExpr zero_int e
      return hyps.contains (mkApp (← mkPropNotOp) zero_lt)
 
+/-- Given `ne` the operand for `Not` expression referenced by hypothesis `h`, perform the following:
+     - When `ne := false = e`
+        - return `some (true = e, Blaster.true_eq_of_not_false_eq e h)`
+     - When `ne := true = e`
+        - return `some (false = e, Blaster.false_eq_of_not_true_eq e h)`
+     - Otherwise:
+        - return `none`.
+-/
+@[always_inline, inline]
+def notBoolEq? (ne : Expr) (h : Expr) : TranslateEnvT (Option (Expr × Expr)) := do
+  if let some (r, op2, boolLit) ← notEqSimp? ne then
+     let proofOp ← if boolLit then mkBlasterFalseEqNotTrueEq else mkBlasterTrueEqNotFalseEq
+     let proof ← mkExpr (mkApp2 proofOp op2 h)
+     return (r, proof)
+  else return none
 
 /-- Perform the following actions:
      Let hyps := (← get).optEnv.options.hypothesisContext
      Let hMap := hyps.hypothesisMap
       - When Type(e) = Prop:
          - let hMap' := hMap ∪ [ e := h | ¬ ∃ e := h' ∈ hMap ] ∪
-                               [ e₁ := Blaster.and_left e₁ e₂ h | e := e₁ ∧ e₂, ¬ ∃ e₁ := h' ∈ hMap ] ∪
-                               [ e₂ := Blaster.and_right e₁ e₂ h | e := e₁ ∧ e₂, ¬ ∃ e₂ := h' ∈ hMap ]
+                               [ e₁ := And.left e₁ e₂ h | e := e₁ ∧ e₂, ¬ ∃ e₁ := h' ∈ hMap ] ∪
+                               [ e₂ := And.right e₁ e₂ h | e := e₁ ∧ e₂, ¬ ∃ e₂ := h' ∈ hMap ]
 
          - return (hMap' ≠ hMap, {hypothesisMap := hMap', equalityMap := default})
      Otherwise:
        - return (false, hyps)
-    Note: flag isNotPropBody is set only when a forall body is not of type Prop.
+    Note: flag isPropBody is used only for forall case
+    TODO: UPDATE SPEC
 -/
 @[inline] partial def addHypotheses
-  (e : Expr) (h : Expr) (isNotPropBody := false) : TranslateEnvT UpdatedHypContext := do
-  let hyps := (← get).optEnv.hypothesisContext
-  if (← isPropEnv e) && !isNotPropBody then
-    visit [(e, h)] (updateHypContext (false, hyps) e h)
-  else return (false, hyps)
+  (e : Expr) (h : Expr) (isPropBody := true) : TranslateEnvT Bool := do
+  if (← isPropEnv e) && isPropBody then
+    updateHypMap e h
+    visit [(e, h)]
+    return true
+  else return false
 
   where
     @[always_inline, inline]
-    updateHypMap
-      (h : Bool × HypothesisMap) (e : Expr) (fv : Expr) : Bool × HypothesisMap :=
-        match h.2.get? e with
-        | none => (true, h.2.insert e fv)
-        | _ => h
+    updateHypMap (e : Expr) (fv : Expr) : TranslateEnvT Unit := do
+      modifyOptEnv
+       fun ⟨o1, o2, o3, o4, o5, o6, o7, o8, ⟨hypothesisMap, equalityMap⟩, o10, o11, o12, o13, o14, o15⟩ =>
+           ⟨o1, o2, o3, o4, o5, o6, o7, o8, ⟨hypothesisMap.insert e fv, equalityMap⟩, o10, o11, o12, o13, o14, o15⟩
 
     @[always_inline, inline]
-    updateHypContext (h : UpdatedHypContext) (e : Expr) (fv : Expr) : UpdatedHypContext :=
-      let (b, hyps) := updateHypMap (h.1, h.2.1) e fv
-      (b, {h.2 with hypothesisMap := hyps})
+    addEqRewriteInMap (a : Expr) (b : Expr) : TranslateEnvT Unit := do
+      match a, b with
+      | Expr.fvar _, Expr.fvar _ => pure ()
+      | rhs@(Expr.lit _), lhs
+      | lhs, rhs@(Expr.lit _)
+      | lhs@(Expr.fvar _), rhs
+      | rhs, lhs@(Expr.fvar _) =>
+           updateEqualityMap lhs rhs
+      | _, _ =>
+         if (← isCtorExpr a.getAppFn) then updateEqualityMap b a
+         else if (← isCtorExpr b.getAppFn) then updateEqualityMap a b
+         else pure ()
 
-    visit (es : List (Expr × Expr)) (h : UpdatedHypContext) : TranslateEnvT UpdatedHypContext := do
+    @[always_inline, inline]
+    addFacts (e : Expr) (fv : Expr) : TranslateEnvT Unit := do
+      if let some ne := propNot? e then
+       if let some (r, proof) ← notBoolEq? ne fv then
+         updateHypMap r proof
+      if let some (_psort, a, b) := eq? e then
+        if !(isBoolCtor a) then
+          addEqRewriteInMap a b
+
+    visit (es : List (Expr × Expr)) : TranslateEnvT Unit := do
       match es with
-      | [] => return h
+      | [] => return ()
       | (e, fv) :: xs =>
-        match (e.and?) with
-        | some (a, b) =>
-            let proof1 := mkApp3 (← mkBlasterAndLeft) a b fv
-            let proof2 := mkApp3 (← mkBlasterAndRight) a b fv
-            visit ((a, proof1) :: (b, proof2) :: xs) ((updateHypContext (updateHypContext h a proof1) b proof2))
-        | none => visit xs h
+        if let some (a, b) := e.and? then
+            let proof1 := mkApp3 (← mkAndLeft) a b fv
+            let proof2 := mkApp3 (← mkAndRight) a b fv
+            updateHypMap a proof1
+            updateHypMap b proof2
+            visit ((a, proof1) :: (b, proof2) :: xs)
+        else
+          addFacts e fv
+          visit xs
 
 
 /-- Given `e` and hypothesis map `h` perform the following:
@@ -314,8 +350,8 @@ def inHypMap (e : Expr) (h : HypothesisMap) : TranslateEnvT (Option Expr) := do
            return mkApp3 (← mkNat_not_eq_of_lt_right) op1 op2 p
         else match isNatValue? op1 with
              | some 0 =>
-                if let some p := h.get? (← mkNatLtExpr op1 op2) then
-                  return mkApp2 (← mkNat_not_zero_eq_of_zero_lt) op2 p
+                if let some p := h.get? (← mkNatLtExpr op1 op2)
+                then return mkApp2 (← mkNat_not_zero_eq_of_zero_lt) op2 p
                 else return none
              | _ => return none
 
@@ -328,7 +364,7 @@ def inHypMap (e : Expr) (h : HypothesisMap) : TranslateEnvT (Option Expr) := do
              | some 0 =>
                 if let some p := h.get? (← mkIntLtExpr op2 op1) then
                   return mkApp2 (← mkInt_not_zero_eq_of_lt_zero) op2 p
-                if let some p := h.get? (← mkIntLtExpr op1 op2) then
+                else if let some p := h.get? (← mkIntLtExpr op1 op2) then
                   return mkApp2 (← mkInt_not_zero_eq_of_zero_lt) op2 p
                 else return none
              | _ => return none

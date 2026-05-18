@@ -101,7 +101,7 @@ mutual
        := let n := removeNamedPatternExpr pe in (mkCstLet pe t) if e = namedPattern t n pe h
        := let n := removeNamedPatternExpr pe in (mkCstLet pe t) if e = N + (namedPattern t n pe h) ∧ Type(N) = Nat
        := (mkCstLet pe t)  if e = Int.ofNat pe
-       := (mkCstLet pe t)  if e = Int.Neg pe
+       := (mkCstLet pe t)  if e = Int.neg pe
        := (mkCstLet x₁ (.. (mkCstLet xₖ₋₁ (mkCstLet xₙ t)))) if e = C x₁ ... xₖ
        := ⊥  otherwise
 -/
@@ -114,7 +114,7 @@ private partial def mkLetCtors
     mkCstLet args[idx]! t
       fun t' => mkLetCtors c (idx - 1) args t' k
 
- private partial def mkCstLet
+private partial def mkCstLet
    (e : Expr) (t : Expr) (k : Expr → TranslateEnvT Expr) := do
    if isCstLiteral e then return (← k t) -- case: isIntNatStrCst(e)
    match e with
@@ -131,7 +131,7 @@ private partial def mkLetCtors
    | Expr.app (Expr.const ``Int.ofNat _) pe
    | Expr.app (Expr.const ``Int.neg _) pe =>
         -- case: e = Int.ofNat pe
-        -- case: e = Int.Neg pe
+        -- case: e = Int.neg pe
         mkCstLet pe t k
    | _ =>
      let some (n, args) ← isCtorPattern e
@@ -146,49 +146,24 @@ end
 /-- Generate the necessary let expressions when normalizing a `match` to ite, s.t.,
     given `e` a match discriminator, `p` its corresponding match expression and
     `t` the match right-hand side expression, `mkLet e p t` is defined as follows:
-      let t' := t[e/p']   if (isIntNatStrCst(p') ∨ isCtorPattern p') with p' ← (removeNamedPatternExpr p)
-             := t         otherwise
-       := let v := e in t'  if p = v
-       := t'                if p = C (i.e., nullary constructor)
-       := t'                if isIntNatStrCst(p)
-       := let n := e in (mkLet n pe t')  if p = namedPattern t n pe h ∧ ¬ isIntNatStrCst(pe') ∧
-                                            ( Type(eⱼ) ∈ {Nat, Int} ∨ ¬ isCtorPattern pe' )
-                                         with pe' ← (removeNamedPatternExpr pe)
-       := let n := pe' in (mkCstLet pe t')  if p = namedPattern t n pe h ∧
-                                               (isIntNatStrCst(pe') ∨ (Type(eⱼ) ∉ {Nat, Int} ∧ isCtorPattern pe'))
-                                            with pe' ← (removeNamedPatternExpr pe)
-       := let n := e - N in t'  if p = N + n ∧ Type(N) = Nat
-       := let n := e - N in (mkLet n pe t')  if p = N + (namedPattern t n pe h) ∧ Type(N) = Nat ∧ ¬ isIntNatStrCst(pe')
-                                             with pe' ← (removeNamedPatternExpr pe)
-       := let n := pe' in (mkCstLet pe t')  if p = N + (namedPattern t n pe h) ∧ Type(N) = Nat ∧ isIntNatStrCst(pe')
-                                            with pe' ← (removeNamedPatternExpr pe)
-       := let n := Int.toNat e in t'        if p = Int.ofNat n
-       := let n := Int.toNat e in (mkLet n pe t')  if p = Int.ofNat (namedPattern t n pe t) ∧ ¬ isIntNatStrCst(pe')
-                                                   with pe' ← (removeNamedPatternExpr pe)
-       := let n := pe' in (mkCstLet pe t')  if p = Int.ofNat (namedPattern t n pe t) ∧ isIntNatStrCst(pe')
-                                            with pe' ← (removeNamedPatternExpr pe)
-       := let n := Int.toNat e - N in t'  if p = Int.ofNat (N + n)
-       := let n := Int.toNat e - N in (mkLet n pe t')  if p = Int.ofNat (N + namedPattern t n pe h) ∧ ¬ isIntNatStrCst(pe')
-                                                       with pe' ← (removeNamedPatternExpr pe)
-       := let n := pe' in (mkCstLet pe t')  if p = Int.ofNat (N + namedPattern t n pe h) ∧ isIntNatStrCst(pe')
-                                            with pe' ← (removeNamedPatternExpr pe)
-       := let n := (Int.toNat (Int.neg e)) - N in t'   if p = Int.Neg (Int.ofNat (N + n))
-       := let n := (Int.toNat (Int.neg e)) - N in (mkLet n pe t')  if p = Int.Neg (Int.ofNat (N + namedPattern t n pe h)) ∧
-                                                                      ¬ isIntNatStrCst(pe')
-                                                                   with pe' ← (removeNamedPatternExpr pe)
-       := let n := pe' in (mkCstLet n pe t')  if p = Int.Neg (Int.ofNat (N + namedPattern t n pe h)) ∧ isIntNatStrCst(pe')
-                                              with pe' ← (removeNamedPatternExpr pe)
-       := (mkCstLet x₁ (.. (mkCstLet xₖ₋₁ (mkCstLet xₙ t')))) if p = C x₁ ... xₖ
+       := let v := e in t  if p = v
+       := t                if p = C (i.e., nullary constructor)
+       := t                if isIntNatStrCst(p)
+       := let n := e in (mkLet n pe t)  if p = namedPattern s n pe h
+       := let n := e - N in t  if p = N + n ∧ Type(N) = Nat
+       := let n := e - N in (mkLet n pe t)  if p = N + (namedPattern s n pe h) ∧ Type(N) = Nat
+       := let n := Int.toNat e in t         if p = Int.ofNat n
+       := let n := Int.toNat e in (mkLet n pe t)  if p = Int.ofNat (namedPattern s n pe t)
+       := let n := Int.toNat e - N in t  if p = Int.ofNat (N + n)
+       := let n := Int.toNat e - N in (mkLet n pe t)  if p = Int.ofNat (N + namedPattern s n pe h)
+       := let n := (Int.toNat (Int.neg e)) - N in t   if p = Int.neg (Int.ofNat (N + n))
+       := let n := (Int.toNat (Int.neg e)) - N in (mkLet n pe t)  if p = Int.neg (Int.ofNat (N + namedPattern s n pe h))
+       := (mkCstLet x₁ (.. (mkCstLet xₖ₋₁ (mkCstLet xₙ t)))) if p = C x₁ ... xₖ
        := ⊥  otherwise
 -/
 private partial def mkLet
-  (e : Expr) (p : Expr) (ot : Expr)
+  (e : Expr) (p : Expr) (t : Expr)
   (k : Expr → TranslateEnvT Expr) : TranslateEnvT Expr := do
-  let p' ← removeNamedPatternExpr p
-  let eType ← inferTypeEnv e
-  let t := if isCstLiteral p' || (!(isNatType eType || isIntType eType) && (← isCtorMatch p'))
-           then ot.replace (λ a => if a == e then some p' else none)
-           else ot
   if isCstLiteral p then return (← k t) -- case: isIntNatStrCst(p)
   match p with
   | Expr.fvar fv =>
@@ -196,22 +171,12 @@ private partial def mkLet
       withModifyFVarValue fv e $ do
         k (← mkLetFVars #[p] t)
 
-  | Expr.app (Expr.app (Expr.app (Expr.app (Expr.const ``namedPattern _) _t) np@(Expr.fvar fv)) pe) _h =>
-      -- case: p := namedPattern t n pe h
-      let pe' ← removeNamedPatternExpr pe
-      if isCstLiteral pe' || (!(isNatType eType || isIntType eType) && (← isCtorMatch pe'))
-      then
-        -- case: isIntNatStrCst(pe') ∨ (Type(eⱼ) ∉ {Nat, Int} ∧ isCtorPattern pe'))
-        mkCstLet pe t
-         fun t' =>
-           withModifyFVarValue fv pe' $ do
-             k (← mkLetFVars #[np] t')
-      else
-        -- case: ¬ isIntNatStrCst(pe') ∧( Type(eⱼ) ∈ {Nat, Int} ∨ ¬ isCtorPattern pe' )
-        mkLet np pe t
-          fun t' =>
-            withModifyFVarValue fv e $ do
-              k (← mkLetFVars #[np] t')
+  | Expr.app (Expr.app (Expr.app (Expr.app (Expr.const ``namedPattern _) _s) np@(Expr.fvar fv)) pe) _h =>
+      -- case: p := namedPattern s n pe h
+      mkLet np pe t
+       fun t' =>
+         withModifyFVarValue fv e $ do
+           k (← mkLetFVars #[np] t')
 
   | Expr.app (Expr.app (Expr.const ``Nat.add _) n@(Expr.lit (Literal.natVal _))) a =>
       let v := mkApp2 (← mkNatSubOp) e n
@@ -221,22 +186,11 @@ private partial def mkLet
           withModifyFVarValue fv v $ do
            k (← mkLetFVars #[a] t)
 
-      | Expr.app (Expr.app (Expr.app (Expr.app (Expr.const ``namedPattern _) _t) np@(Expr.fvar fv)) pe) _h =>
-          -- case: p = N + (namedPattern t n pe h) ∧ Type(N) = Nat
-          let pe' ← removeNamedPatternExpr pe
-          if isCstLiteral pe'
-          then
-            -- case: isIntNatStrCst(pe')
-            mkCstLet pe t
-              fun t' =>
-                withModifyFVarValue fv pe' $ do
-                 k (← mkLetFVars #[np] t')
-          else
-            -- case: ¬ isIntNatStrCst(pe')
-            mkLet np pe t
-              fun t' =>
-                withModifyFVarValue fv v $ do
-                  k (← mkLetFVars #[np] t')
+      | Expr.app (Expr.app (Expr.app (Expr.app (Expr.const ``namedPattern _) _s) np@(Expr.fvar fv)) pe) _h =>
+          mkLet np pe t
+            fun t' =>
+              withModifyFVarValue fv v $ do
+                k (← mkLetFVars #[np] t')
 
       | _ => throwEnvError "mkLet: unexpected pattern expression: {reprStr p}"
 
@@ -249,21 +203,11 @@ private partial def mkLet
               k (← mkLetFVars #[a] t)
 
        | Expr.app (Expr.app (Expr.app (Expr.app (Expr.const ``namedPattern _) _t) np@(Expr.fvar fv)) pe) _h =>
-            -- case: p = Int.ofNat (namedPattern t n pe t)
-            let pe' ← removeNamedPatternExpr pe
-            if isCstLiteral pe'
-            then
-              -- case: isIntNatStrCst(pe')
-              mkCstLet pe t
-                fun t' =>
-                  withModifyFVarValue fv pe' $ do
+            -- case: p = Int.ofNat (namedPattern s n pe t)
+            mkLet np pe t
+              fun t' =>
+                withModifyFVarValue fv v $ do
                   k (← mkLetFVars #[np] t')
-            else
-              -- case: ¬ isIntNatStrCst(pe')
-              mkLet np pe t
-                fun t' =>
-                  withModifyFVarValue fv v $ do
-                    k (← mkLetFVars #[np] t')
 
        | Expr.app (Expr.app (Expr.const ``Nat.add _) n@(Expr.lit (Literal.natVal _))) b =>
            let bv := mkApp2 (← mkNatSubOp) (mkApp (← mkIntToNatOp) e) n
@@ -273,22 +217,12 @@ private partial def mkLet
                withModifyFVarValue fv bv $ do
                k (← mkLetFVars #[b] t)
 
-           | Expr.app (Expr.app (Expr.app (Expr.app (Expr.const ``namedPattern _) _t) np@(Expr.fvar fv)) pe) _h =>
-               -- case: p = Int.ofNat (N + namedPattern t n pe h)
-               let pe' ← removeNamedPatternExpr pe
-               if isCstLiteral pe'
-               then
-                 -- case: isIntNatStrCst(pe')
-                 mkCstLet pe t
-                   fun t' =>
-                     withModifyFVarValue fv pe' $ do
-                     k (← mkLetFVars #[np] t')
-               else
-                 -- case: ¬ isIntNatStrCst(pe')
-                 mkLet np pe t
-                   fun t' =>
-                     withModifyFVarValue fv bv $ do
-                       k (← mkLetFVars #[np] t')
+           | Expr.app (Expr.app (Expr.app (Expr.app (Expr.const ``namedPattern _) _s) np@(Expr.fvar fv)) pe) _h =>
+               -- case: p = Int.ofNat (N + namedPattern s n pe h)
+                mkLet np pe t
+                  fun t' =>
+                    withModifyFVarValue fv bv $ do
+                      k (← mkLetFVars #[np] t')
 
            | _ => throwEnvError "mkLet: unexpected pattern expression: {reprStr p}"
 
@@ -300,26 +234,16 @@ private partial def mkLet
       let v := mkApp2 (← mkNatSubOp) (mkApp (← mkIntToNatOp) (mkApp (← mkIntNegOp) e)) n
       match a with
       | Expr.fvar fv =>
-           -- case: p = Int.Neg (Int.ofNat (N + n))
+           -- case: p = Int.neg (Int.ofNat (N + n))
            withModifyFVarValue fv v $ do
              k (← mkLetFVars #[a] t)
 
-      | Expr.app (Expr.app (Expr.app (Expr.app (Expr.const ``namedPattern _) _t) np@(Expr.fvar fv)) pe) _h =>
-           -- case: p = Int.Neg (Int.ofNat (N + namedPattern t n pe h))
-           let pe' ← removeNamedPatternExpr pe
-           if isCstLiteral pe'
-           then
-             -- case: isIntNatStrCst(pe')
-             mkCstLet pe t
-               fun t' =>
-                 withModifyFVarValue fv pe' $ do
+      | Expr.app (Expr.app (Expr.app (Expr.app (Expr.const ``namedPattern _) _s) np@(Expr.fvar fv)) pe) _h =>
+           -- case: p = Int.neg (Int.ofNat (N + namedPattern s n pe h))
+           mkLet np pe t
+             fun t' =>
+               withModifyFVarValue fv v $ do
                  k (← mkLetFVars #[np] t')
-           else
-             -- case: ¬ isIntNatStrCst(pe')
-             mkLet np pe t
-               fun t' =>
-                 withModifyFVarValue fv v $ do
-                   k (← mkLetFVars #[np] t')
 
       | _ => throwEnvError "mkLet: unexpected pattern expression: {reprStr p}"
 
@@ -333,9 +257,6 @@ private partial def mkLet
        -- case: p' = C x₁ ... xₖ
        mkLetCtors n (args.size - 1) args t k
 
-  where
-    isCtorMatch (e : Expr) := isCtorExpr e.getAppFn'
-
 /-- Generate the necessary ite condition expressions when normalizing a `match` to ite, such that:
     given `e` a match discriminator and `pp` its corresponding match expression
     for which `p ← removeNamedPatternExpr pp`,
@@ -344,7 +265,7 @@ private partial def mkLet
        := N ≤ e            if p = N + n ∧ Type(N) = Nat
        := Int.ofNat 0 ≤ e  if p = Int.ofNat n
        := Int.ofNat N ≤ e  if p = Int.ofNat (N + n)
-       := e ≤ -N           if p = Int.Neg (Int.ofNat (N + n))
+       := e ≤ -N           if p = Int.neg (Int.ofNat (N + n))
        := True             if p = v
        := ⊥                otherwise
 -/
@@ -357,22 +278,22 @@ private def mkCond (e : Expr) (p : Expr) (eType : Expr) (andTerms : Array Expr) 
 
   | Expr.app (Expr.app (Expr.const ``Nat.add _) n@(Expr.lit (Literal.natVal _))) (Expr.fvar _fv) =>
      -- case: p = N + n ∧ Type(N) = Nat
-     return andTerms.push (mkApp2 (← mkNatLeOp) n e)
+     return andTerms.push (mkApp (← mkPropNotOp) (mkApp2 (← mkNatLtOp) e n))
 
   | Expr.app (Expr.const ``Int.ofNat _) (Expr.fvar _fv) =>
       -- case: p = Int.ofNat n
-      return andTerms.push (mkApp2 (← mkIntLeOp) (← mkIntLitExpr (Int.ofNat 0)) e)
+      return andTerms.push (mkApp (← mkPropNotOp) (mkApp2 (← mkIntLtOp) e (← mkIntLitExpr (Int.ofNat 0))))
 
   | Expr.app (Expr.const ``Int.ofNat _)
      (Expr.app (Expr.app (Expr.const ``Nat.add _) n@(Expr.lit (Literal.natVal _))) (Expr.fvar _fv)) =>
       -- case: p = Int.ofNat (N + n)
-      return andTerms.push (mkApp2 (← mkIntLeOp) (mkApp (← mkIntOfNat) n) e)
+      return andTerms.push (mkApp (← mkPropNotOp) (mkApp2 (← mkIntLtOp) e (mkApp (← mkIntOfNat) n)))
 
   | Expr.app (Expr.const ``Int.neg _)
     (Expr.app (Expr.const ``Int.ofNat _)
     (Expr.app (Expr.app (Expr.const ``Nat.add _) (Expr.lit (Literal.natVal n))) (Expr.fvar _fv))) =>
       -- case: p = Int.neg (Int.ofNat (N + n))
-      return andTerms.push (mkApp2 (← mkIntLeOp) e (← mkNatNegExpr n))
+      return andTerms.push (mkApp (← mkPropNotOp) (mkApp2 (← mkIntLtOp) (← mkNatNegExpr n) e))
 
   | _ => throwEnvError "mkCond: unexpected pattern: {reprStr p}"
 
@@ -426,7 +347,7 @@ def normMatchExprAux?
   let plhs ← removeNamedPatterns lhs
   if !(← isItePattern plhs) then return none
   let rhs := betaLambda rhs params
-  if idx == 0 then return some (← mkRhs discrs lhs rhs) -- last pattern
+  if idx == 0 then return some (← mkRhs discrs lhs rhs (lastPattern := true)) -- last pattern
   let some elseExpr := acc | return acc
   mkIte discrs lhs plhs rhs elseExpr
 
@@ -448,11 +369,22 @@ def normMatchExprAux?
        then return false
      return true
 
-   mkRhs (discrs : Array Expr) (lhs : Array Expr) (rhs : Expr) : TranslateEnvT Expr := do
+   replaceDiscrInLastRhs (lastPattern : Bool) (discr : Expr) (pattern : Expr) (rhs : Expr) : TranslateEnvT Expr := do
+     if lastPattern then
+       let pattern' ← removeNamedPatternExpr pattern
+       if ← isCtorExpr discr.getAppFn'
+       then return rhs
+       else return rhs.replace (λ a => if a == discr then some pattern' else none)
+     else return rhs
+
+   mkRhs (discrs : Array Expr) (lhs : Array Expr) (rhs : Expr) (lastPattern := false) : TranslateEnvT Expr := do
     let mut mrhs := rhs
     let nbPatterns := lhs.size
     for i in [:nbPatterns] do
       let idx := nbPatterns - i - 1
+      let pattern := lhs[idx]!
+      let e := discrs[idx]!
+      mrhs ← replaceDiscrInLastRhs lastPattern e pattern mrhs
       mrhs ← mkLet discrs[idx]! lhs[idx]! mrhs (λ x => return x)
     return mrhs
 
@@ -550,7 +482,7 @@ def matchExprRewriter
            := N ≤ e            if p' = N + n ∧ Type(N) = Nat
            := Int.ofNat 0 ≤ e  if p' = Int.ofNat n
            := (Int.ofNat N ≤ e if p' = Int.ofNat (N + n)
-           := e ≤ -N           if p' = Int.Neg (Int.ofNat (N + n))
+           := e ≤ -N           if p' = Int.neg (Int.ofNat (N + n))
            := True             if p' = v
            := ⊥                otherwise
 
@@ -584,11 +516,11 @@ def matchExprRewriter
                                                            with pe' ← (removeNamedPatternExpr pe)
            := let n := pe' in (mkCstLet pe t')  if p = Int.ofNat (N + namedPattern t n pe h) ∧ isIntNatStrCst(pe')
                                                 with pe' ← (removeNamedPatternExpr pe)
-           := let n := (Int.toNat (Int.neg e)) - N in t'   if p = Int.Neg (Int.ofNat (N + n))
-           := let n := (Int.toNat (Int.neg e)) - N in (mkLet n pe t')  if p = Int.Neg (Int.ofNat (N + namedPattern t n pe h)) ∧
+           := let n := (Int.toNat (Int.neg e)) - N in t'   if p = Int.neg (Int.ofNat (N + n))
+           := let n := (Int.toNat (Int.neg e)) - N in (mkLet n pe t')  if p = Int.neg (Int.ofNat (N + namedPattern t n pe h)) ∧
                                                                           ¬ isIntNatStrCst(pe')
                                                                        with pe' ← (removeNamedPatternExpr pe)
-           := let n := pe' in (mkCstLet n pe t')  if p = Int.Neg (Int.ofNat (N + namedPattern t n pe h)) ∧ isIntNatStrCst(pe')
+           := let n := pe' in (mkCstLet n pe t')  if p = Int.neg (Int.ofNat (N + namedPattern t n pe h)) ∧ isIntNatStrCst(pe')
                                                   with pe' ← (removeNamedPatternExpr pe)
            := (mkCstLet x₁ (.. (mkCstLet xₖ₋₁ (mkCstLet xₙ t')))) if p = C x₁ ... xₖ
            := ⊥  otherwise

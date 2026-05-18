@@ -41,10 +41,10 @@ partial def normLevel (l : Level) : TranslateEnvT Level := do
          - return `λ n => 1 + n`
 
      - When `n := Nat.le`
-         - return `mkNatLeOp`
+         - return `λ x y => ¬ (y < x)`
 
      - When `n := Nat.ble` ∧ (← isOptimizeRecCall):
-         - return `λ x y => decide' (x ≤ y)`
+         - return `λ x y => decide' (¬ y < x)`
 
      - When `n := Nat.beq` ∧ (← isOptimizeRecCall):
          - return `λ x y => x == y`
@@ -53,7 +53,7 @@ partial def normLevel (l : Level) : TranslateEnvT Level := do
          - return `λ n => Int.neg (Int.ofNat (1 + n))`
 
      - When `n := Int.le`
-         - return `mkIntLeOp`
+         - return `λ x y => ¬ (y < x)`
 
      - When `n := ite`
          - return `λ (α : Sort u) (p : Prop) [h : Decidable p] (t e : α) =>
@@ -113,11 +113,11 @@ def normConst (e : Expr) (stack : List OptimizeStack) : TranslateEnvT OptimizeCo
     /-- Apply the following normalization rules on opaque functions:
          - Nat.pred ==> λ n => n - 1
          - Nat.succ ==> λ n => 1 + n
-         - Nat.le ==> ≤
-         - Nat.ble ==> λ x y => Blaster.decide' (x ≤ y) (if isOptimizeRecCall)
+         - Nat.le ==> λ x y => ¬ (y < x)
+         - Nat.ble ==> λ x y => Blaster.decide' (¬ y < x) (if isOptimizeRecCall)
          - Nat.beq ==> λ x y => x == y (if isOptimizeRecCall)
          - Int.negSucc ==> λ n => Int.neg (Int.ofNat (1 + n)) (if ¬ isInFunApp)
-         - Int.le ==> ≤
+         - Int.le ==> λ x y => ¬ (y < x)
          - ite ==> λ (α : Sort u) (p : Prop) [h : Decidable p] (t e : α) => Blaster.dite' α p (fun _ => t) (fun _ => e)
          - dite ==> λ (α : Sort u) (p : Prop) [h : Decidable p] (t : p → α) (e : ¬ p → α) => Blaster.dite' α p t e
          - Decidable.decide ==> λ (p : Prop) [h : Decidable p] => Blaster.decide' p
@@ -135,11 +135,16 @@ def normConst (e : Expr) (stack : List OptimizeStack) : TranslateEnvT OptimizeCo
            let lam := mkLambda (← Term.mkFreshBinderName) BinderInfo.default (← mkNatType) body
            stackContinuity stack (← mkExpr lam)
 
-     | ``Nat.le => stackContinuity stack (← mkNatLeOp)
+     | ``Nat.le =>
+          let ltExpr ← mkExpr $ mkApp2 (← mkNatLtOp) (mkBVar 0) (mkBVar 1)
+          let notExpr ← mkExpr $ (mkApp (← mkPropNotOp) ltExpr)
+          let lam1 ← mkExpr (mkLambda `y BinderInfo.default (← mkNatType) notExpr)
+          let lam2 ← mkExpr (mkLambda `x BinderInfo.default (← mkNatType) lam1)
+          stackContinuity stack lam2
 
      | ``Nat.ble =>
            if (← isOptimizeRecCall) then
-             let leExpr ← mkExpr $ mkApp2 (← mkNatLeOp) (mkBVar 1) (mkBVar 0)
+             let leExpr ← mkExpr $ mkApp (← mkPropNotOp) (← mkExpr (mkApp2 (← mkNatLtOp) (mkBVar 0) (mkBVar 1)))
              let body ← mkExpr $ mkApp (← mkBlasterDecideConst) leExpr
              let lam1 ← mkExpr $ mkLambda (← Term.mkFreshBinderName) BinderInfo.default (← mkNatType) body
              let lam2 := mkLambda (← Term.mkFreshBinderName) BinderInfo.default (← mkNatType) lam1
@@ -161,9 +166,14 @@ def normConst (e : Expr) (stack : List OptimizeStack) : TranslateEnvT OptimizeCo
                let body ← mkExpr $ mkApp (← mkIntNegOp) intExpr
                let lam := mkLambda (← Term.mkFreshBinderName) BinderInfo.default (← mkNatType) body
                stackContinuity stack (skipCache := true) (← mkExpr lam) -- don't catch
-             else stackContinuity stack (skipCache := true) e -- don't catch
+             else stackContinuity stack (skipCache := true) (← mkExpr e) -- don't catch
 
-     | ``Int.le => stackContinuity stack (← mkIntLeOp)
+     | ``Int.le =>
+          let ltExpr ← mkExpr $ mkApp2 (← mkIntLtOp) (mkBVar 0) (mkBVar 1)
+          let notExpr ← mkExpr $ (mkApp (← mkPropNotOp) ltExpr)
+          let lam1 ← mkExpr (mkLambda `y BinderInfo.default (← mkIntType) notExpr)
+          let lam2 ← mkExpr (mkLambda `x BinderInfo.default (← mkIntType) lam1)
+          stackContinuity stack lam2
 
      | ``ite =>
           let hName ← Term.mkFreshBinderName

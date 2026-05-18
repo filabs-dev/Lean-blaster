@@ -45,7 +45,7 @@ def optimizeProjection? (n : Name) (idx : Nat) (s : Expr) : TranslateEnvT (Optio
 
     diteProj? (typeName : Name) (idx : Nat) (struct : Expr) : TranslateEnvT (Option Expr) := do
       let some (dite_op, _psort, pcond, e1, e2) := dite'? struct | return none
-      let retType ← inferTypeEnv (mkProj n idx s)
+      let retType ← mkExpr (← inferTypeEnv (mkProj n idx s))
       let e1' ← updateDIteExprWithProj typeName idx pcond e1
       let e2' ← updateDIteExprWithProj typeName idx (mkApp (mkConst ``Not) pcond) e2
       return mkApp4 dite_op retType pcond e1' e2'
@@ -57,7 +57,7 @@ def optimizeProjection? (n : Name) (idx : Nat) (s : Expr) : TranslateEnvT (Optio
       let (f, args) := getAppFnWithArgs struct
       let some argInfo ← isMatcher? f | return none
       let idxType := argInfo.getFirstDiscrPos - 1
-      let retType ← inferTypeEnv (mkProj n idx s)
+      let retType ← mkExpr (← inferTypeEnv (mkProj n idx s))
       let alts ← getMatchAlts args argInfo
       let mut pargs := args
       for i in [argInfo.getFirstAltPos : argInfo.arity] do

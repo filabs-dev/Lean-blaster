@@ -13,20 +13,21 @@ def isZeroNat (e : Expr) : Bool :=
 
 /-- Given `ne` the operand for `Not` apply the following normalization rules:
      - When `ne := false = e`
-        - return `some (true = e)`
+        - return `some (true = e, e, false)`
      - When `ne := true = e`
-        - return `some (false = e)`
+        - return `some (false = e, e, true)`
      - Otherwise:
         - return `none`.
 -/
-def notEqSimp? (ne : Expr) : TranslateEnvT (Option Expr) := do
+@[always_inline, inline]
+def notEqSimp? (ne : Expr) : TranslateEnvT (Option (Expr × Expr × Bool)) := do
   match eq? ne with
   | some (eq_sort, op1, op2) =>
      match op1 with
      | Expr.const ``false _ =>
-         return (mkApp3 ne.getAppFn eq_sort (← mkBoolTrue) op2)
+         return (mkApp3 ne.getAppFn eq_sort (← mkBoolTrue) op2, op2, false)
      | Expr.const ``true _ =>
-         return (mkApp3 ne.getAppFn eq_sort (← mkBoolFalse) op2)
+         return (mkApp3 ne.getAppFn eq_sort (← mkBoolFalse) op2, op2, true)
      | _ => return none
   | none => return none
 
@@ -61,7 +62,7 @@ def optimizeNot (f : Expr) (args : Array Expr) (cacheResult := true) : Translate
  if let Expr.const ``False _ := e then return (← mkPropTrue)
  if let Expr.const ``True _ := e then return (← mkPropFalse)
  if let some op := propNot? e then return op
- if let some r ← notEqSimp? e then return r
+ if let some (r, _) ← notEqSimp? e then return r
  if let some r ← notLTNumNorm? e cacheResult then return r
  return (mkApp f e)
 

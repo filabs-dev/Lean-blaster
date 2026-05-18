@@ -160,7 +160,7 @@ partial def optimizeExprAux (stack : List OptimizeStack) : TranslateEnvT Expr :=
          else optimizeExprAux (.InitOpaqueRecExpr f args :: xs)
        else if idx < pInfo.paramsInfo.size
             then if pInfo.paramsInfo[idx]!.isExplicit
-                 then optimizeExprAux (← optimizeExplicitArgs f args idx mInfo stack)
+                 then optimizeExprAux (← optimizeExplicitArgs f args idx stopIdx pInfo mInfo stack xs)
                  else optimizeExprAux (.AppOptimizeExplicitArgs f args (idx + 1) stopIdx pInfo mInfo :: xs)
             else optimizeExprAux (.InitOptimizeExpr args[idx]! :: stack)
 
@@ -202,7 +202,7 @@ partial def optimizeExprAux (stack : List OptimizeStack) : TranslateEnvT Expr :=
     finalizeNonFunApp (f : Expr) (args : Array Expr) (stack : List OptimizeStack) : TranslateEnvT OptimizeContinuity := do
       if ← isCtorExpr f
       then optimizeConstApp f args stack
-      else stackContinuity stack (← mkExpr $ mkAppN f args)
+      else stackContinuity stack (← mkAppExpr f args)
 
     /-- Given `e := Expr.fVar fv` perform the following:
          - When `some v := fv.getValue?`
@@ -237,8 +237,9 @@ partial def optimizeExprAux (stack : List OptimizeStack) : TranslateEnvT Expr :=
 
     @[always_inline, inline]
     optimizeExplicitArgs
-      (f : Expr) (args : Array Expr) (idx : Nat) (mInfo : Option MatchInfo)
-      (stack : List OptimizeStack) : TranslateEnvT (List OptimizeStack) := withLocalContext $ do
+     (f : Expr) (args : Array Expr) (idx : Nat) (stopIdx : Nat) (pInfo : FunEnvInfo) (mInfo : Option MatchInfo)
+     (stack : List OptimizeStack) (nxtStack : List OptimizeStack) : TranslateEnvT (List OptimizeStack) :=
+     withLocalContext $ do
       if isBlasterDiteConst f then
          -- NOTE: optimization on Blaster.dite' cond already performed at this stage
          -- and idx starts as from 2 (see continuation for DiteChoiceWaitForCond)
@@ -251,6 +252,9 @@ partial def optimizeExprAux (stack : List OptimizeStack) : TranslateEnvT Expr :=
          if idx >= argInfo.getFirstAltPos && idx < argInfo.arity then
            optimizeMatchAlt args argInfo idx args[idx]! stack
          else return (.InitOptimizeExpr args[idx]! :: stack)
+      else if pInfo.paramsInfo[idx]!.isProp && !(← isNotFun args[idx]!.getAppFn) then
+        -- NOTE: We don't optimize proof arguments
+        return (.AppOptimizeExplicitArgs f (args.set! idx (← mkExpr args[idx]!)) (idx + 1) stopIdx pInfo mInfo :: nxtStack)
       else return (.InitOptimizeExpr args[idx]! :: stack)
 
 

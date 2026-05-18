@@ -315,20 +315,25 @@ def optimizeNatMod (f : Expr) (args : Array Expr) : TranslateEnvT Expr := do
     to properly handle the case where another rec function is equivalent to `Nat.beq`
 --/
 def optimizeNatBeq (f : Expr) (b_args : Array Expr) : TranslateEnvT Expr := do
-  if !(← isOptimizeRecCall) then return mkAppN f b_args
-  setRestart
-  return mkAppN (← mkNatBEqOp) b_args
+  if ← isOptimizeRecCall then
+    setRestart
+    return mkAppN (← mkNatBEqOp) b_args
+  else
+    return mkAppN f b_args
 
-/-- Normalize `Nat.ble x y` to `decide' (x ≤ y)` only when option normalizeFunCall is set to `true`.
+
+/-- Normalize `Nat.ble x y` to `decide' (¬ y < x)` only when option normalizeFunCall is set to `true`.
     Assume that f = Expr.const ``Nat.ble
     NOTE: This normalization rule is still required here mainly
     to properly handle the case where another rec function is equivalent to `Nat.beq`
 -/
 def optimizeNatble (f : Expr) (b_args : Array Expr) : TranslateEnvT Expr := do
-  if !(← isOptimizeRecCall) then return mkAppN f b_args
-  setRestart
-  let leExpr := mkAppN (← mkNatLeOp) b_args
-  return mkApp (← mkBlasterDecideConst) leExpr
+  if ← isOptimizeRecCall then
+    setRestart
+    let leExpr := mkApp (← mkPropNotOp) (mkApp2 (← mkNatLtOp) b_args[1]! b_args[0]!)
+    return mkApp (← mkBlasterDecideConst) leExpr
+  else return mkAppN f b_args
+
 
 /-- Apply simplification/normalization rules on `Nat` operators. -/
 @[always_inline, inline]

@@ -174,7 +174,6 @@ structure SharedExpr where
   intEMod : Expr
   intFDiv : Expr
   intFMod : Expr
-  intLe : Expr
   intLt : Expr
   intMul : Expr
   intNeg : Expr
@@ -195,7 +194,6 @@ structure SharedExpr where
   natBlt : Expr
   natDiv : Expr
   natLt : Expr
-  natLe : Expr
   natMod : Expr
   natMul : Expr
   natPow : Expr
@@ -289,7 +287,6 @@ private def mkSharedExpr : SharedExpr :=
   , intEMod := mkConst ``Int.emod
   , intFDiv := mkConst ``Int.fdiv
   , intFMod := mkConst ``Int.fmod
-  , intLe :=  mkApp2 le intType (mkConst ``Int.instLEInt)
   , intLt := mkApp2 lt intType (mkConst ``Int.instLTInt)
   , intMul := mkConst ``Int.mul
   , intNeg := mkConst ``Int.neg
@@ -310,7 +307,6 @@ private def mkSharedExpr : SharedExpr :=
   , natBlt := mkConst ``Nat.blt
   , natDiv := mkConst ``Nat.div
   , natLt := mkApp2 lt natType (mkConst ``instLTNat)
-  , natLe := mkApp2 le natType (mkConst ``instLENat)
   , natMod := mkConst ``Nat.mod
   , natMul := mkConst ``Nat.mul
   , natPow := mkConst ``Nat.pow
@@ -455,7 +451,6 @@ instance : Inhabited OptimizeEnv where
      , memCache.sharedExpr.intEMod
      , memCache.sharedExpr.intFDiv
      , memCache.sharedExpr.intFMod
-     , memCache.sharedExpr.intLe
      , memCache.sharedExpr.intLt
      , memCache.sharedExpr.intMul
      , memCache.sharedExpr.intNeg
@@ -476,7 +471,6 @@ instance : Inhabited OptimizeEnv where
      , memCache.sharedExpr.natBlt
      , memCache.sharedExpr.natDiv
      , memCache.sharedExpr.natLt
-     , memCache.sharedExpr.natLe
      , memCache.sharedExpr.natMod
      , memCache.sharedExpr.natMul
      , memCache.sharedExpr.natPow
@@ -715,7 +709,7 @@ def getAppFnWithArgsAux : Expr → Array Expr → Nat → (Expr × Array Expr)
                    ⟨globalRewriteCache.insert a b, o2, o3, o4, o5, o6, o7, o8, o9, o10, o11, o12, o13, o14, o15⟩
 
 /-- Update local rewrite cache with `a := b`. -/
-@[inline] def updateLocalRewriteCache (a : Expr) (b : Expr) : TranslateEnvT Unit := do
+@[inline] def updateLocalRewriteCache (a : Expr) (b : Expr) : TranslateEnvT Unit :=
   modifyOptEnv fun ⟨o1, localRewriteCache, o3, o4, o5, o6, o7, o8, o9, o10, o11, o12, o13, o14, o15⟩ =>
                    ⟨o1, localRewriteCache.insert a b, o3, o4, o5, o6, o7, o8, o9, o10, o11, o12, o13, o14, o15⟩
 
@@ -726,7 +720,7 @@ def getAppFnWithArgsAux : Expr → Array Expr → Nat → (Expr × Array Expr)
 
 /-- Update synthesize decidable instance cache with `a := b`. -/
 @[always_inline, inline]
-def updateSynthCache (a : Expr) (b : Option Expr) : TranslateEnvT Unit := do
+def updateSynthCache (a : Expr) (b : Option Expr) : TranslateEnvT Unit :=
   modifyOptEnv fun ⟨o1, o2, synthInstanceCache, o4, o5, o6, o7, o8, o9, o10, o11, o12, o13, o14, o15⟩ =>
                    ⟨o1, o2, synthInstanceCache.insert a b, o4, o5, o6, o7, o8, o9, o10, o11, o12, o13, o14, o15⟩
 
@@ -736,16 +730,9 @@ def updateHypothesis (h : HypothesisContext) (localCache : RewriteCacheMap) : Tr
                    ⟨o1, localCache, o3, o4, o5, o6, o7, o8, h, o10, o11, o12, o13, o14, o15⟩
 
 @[always_inline, inline]
-def updateMatchContext
-  (mcontext  : MatchNotEqPatternMap) (hopt : Option EqualityMap)
-  (localCache : RewriteCacheMap) : TranslateEnvT Unit :=
-  match hopt with
-  | some eqMap =>
-         modifyOptEnv fun ⟨o1, _, o3, o4, o5, o6, o7, o8, ⟨hypothesisMap, _⟩, _, o11, o12, o13, o14, o15⟩ =>
-                          ⟨o1, localCache, o3, o4, o5, o6, o7, o8, ⟨hypothesisMap, eqMap⟩, mcontext, o11, o12, o13, o14, o15⟩
-  | none =>
-         modifyOptEnv fun ⟨o1, _, o3, o4, o5, o6, o7, o8, o9, _, o11, o12, o13, o14, o15⟩ =>
-                          ⟨o1, localCache, o3, o4, o5, o6, o7, o8, o9, mcontext, o11, o12, o13, o14, o15⟩
+def updateEqualityMap (lhs : Expr) (rhs : Expr) : TranslateEnvT Unit :=
+  modifyOptEnv fun ⟨o1, o2, o3, o4, o5, o6, o7, o8, ⟨hypothesisMap, equalityMap⟩, o10, o11, o12, o13, o14, o15⟩ =>
+                   ⟨o1, o2, o3, o4, o5, o6, o7, o8, ⟨hypothesisMap, equalityMap.insert lhs rhs⟩, o10, o11, o12, o13, o14, o15⟩
 
 @[always_inline, inline]
 def updateLocalContext (h : LocalDeclContext) : TranslateEnvT Unit :=
@@ -783,46 +770,42 @@ def updateWhnfCache (e : Expr) (res : Option Expr) : TranslateEnvT Unit :=
 /-- Given `f` which is either a function name expression or a fully/partially instantiated polymorphic function (see `getInstApp`),
     and `fbody` corresponding to `f`'s definition, update the recursive instance cache (i.e., `recFunInstCache`),
 -/
-@[inline] def updateRecFunInst (f : Expr) (fbody : Expr) : TranslateEnvT Unit := do
+@[inline] def updateRecFunInst (f : Expr) (fbody : Expr) : TranslateEnvT Unit :=
   modifyOptEnv fun ⟨o1, o2, o3, o4, o5, recFunInstCache, o7, o8, o9, o10, o11, o12, o13, o14, o15⟩ =>
                    ⟨o1, o2, o3, o4, o5, recFunInstCache.insert f fbody, o7, o8, o9, o10, o11, o12, o13, o14, o15⟩
 
-@[inline] def updateRecFunMap (body : Expr) (f : Expr) : TranslateEnvT Unit := do
+@[inline] def updateRecFunMap (body : Expr) (f : Expr) : TranslateEnvT Unit :=
   modifyOptEnv fun ⟨o1, o2, o3, o4, o5, o6, o7, recFunMap, o9, o10, o11, o12, o13, o14, o15⟩ =>
                    ⟨o1, o2, o3, o4, o5, o6, o7, recFunMap.insert body f, o9, o10, o11, o12, o13, o14, o15⟩
 
-@[always_inline, inline]
-def incContextId : IO Unit :=
-  contextId.modify (. + 1)
-
 /-- Return the current analysis Step -/
 @[always_inline, inline]
-def getCurrentDepth : TranslateEnvT Nat := do
+def getCurrentDepth : TranslateEnvT Nat :=
   return (← get).optEnv.options.mcDepth
 
 /-- set restart flag to `true`. -/
 @[always_inline, inline]
-def setRestart : TranslateEnvT Unit := do
+def setRestart : TranslateEnvT Unit :=
   modify (fun env => { env with optEnv.restart := true })
 
 /-- reset restart flag to `false`. -/
 @[always_inline, inline]
-def resetRestart : TranslateEnvT Unit := do
+def resetRestart : TranslateEnvT Unit :=
   modify (fun env => { env with optEnv.restart := false })
 
 /-- Return the restart flag. -/
 @[always_inline, inline]
-def isRestart : TranslateEnvT Bool := do
+def isRestart : TranslateEnvT Bool :=
   return (← get).optEnv.restart
 
 /-- set optimize option `normalizeFunCall` to `b`. -/
 @[always_inline, inline]
-def setNormalizeFunCall (b : Bool) : TranslateEnvT Unit := do
+def setNormalizeFunCall (b : Bool) : TranslateEnvT Unit :=
   modify (fun env => { env with optEnv.options.normalizeFunCall := b })
 
 /-- set optimize option `inFunApp` to `b`. -/
 @[always_inline, inline]
-def setInFunApp (b : Bool) : TranslateEnvT Unit := do
+def setInFunApp (b : Bool) : TranslateEnvT Unit :=
   modify (fun env => { env with optEnv.options.inFunApp := b })
 
 /-- Return `true` if optimize option `inFunApp` is set to `true`. -/
@@ -831,12 +814,12 @@ def isInFunApp : TranslateEnvT Bool :=
   return (← get).optEnv.options.inFunApp
 
 @[always_inline, inline]
-def getMatchContext : TranslateEnvT MatchNotEqPatternMap := do
+def getMatchContext : TranslateEnvT MatchNotEqPatternMap :=
   return (← get).optEnv.matchInContext
 
 
 @[always_inline, inline]
-def mkLocalContext : MetaM LocalDeclContext := do
+def mkLocalContext : MetaM LocalDeclContext :=
   return { ctx := ← getLCtx, localInsts := ← getLocalInstances }
 
 @[always_inline, inline]
@@ -989,7 +972,7 @@ def mkExpr (a : Expr) (cacheResult := true) : TranslateEnvT Expr := do
    | some a' => return a'
    | none => do
        if cacheResult then
-         updateRewriteCaches a a
+         updateGlobalRewriteCache a a
        return a
 
 /-- Return `true` only when both hypothesisMap and matchInContext are empty and isRefHyp flag is not set -/
@@ -1293,17 +1276,9 @@ def mkAppExpr (f : Expr) (args: Array Expr) : TranslateEnvT Expr :=
 def mkNatBEqOp : TranslateEnvT Expr :=
   return (← get).optEnv.memCache.sharedExpr.natBEqInst
 
-/-- Return the `≤` Nat operator and cache result. -/
-def mkNatLeOp : TranslateEnvT Expr :=
-  return (← get).optEnv.memCache.sharedExpr.natLe
-
 /-- Return the `<` Nat operator and cache result. -/
 def mkNatLtOp : TranslateEnvT Expr :=
   return (← get).optEnv.memCache.sharedExpr.natLt
-
-/-- Return the `≤` Int operator and cache result. -/
-def mkIntLeOp : TranslateEnvT Expr :=
-  return (← get).optEnv.memCache.sharedExpr.intLe
 
 /-- Return the `<` Int operator and cache result. -/
 def mkIntLtOp : TranslateEnvT Expr :=
@@ -1355,10 +1330,6 @@ def mkNatEqExpr (a : Expr) (b : Expr) : TranslateEnvT Expr := do
 def mkNatLtExpr (a : Expr) (b : Expr) : TranslateEnvT Expr := do
  return mkApp2 (← mkNatLtOp) a b
 
-/-- Return Nat `a ≤ b` and don't cache result. -/
-def mkNatLeExpr (a : Expr) (b : Expr) : TranslateEnvT Expr := do
-  return mkApp2 (← mkNatLeOp) a b
-
 /-- `evalBinNatOp f n1 n2 perform the following:
       -  let r := f n1 n2
       - construct nat literal for `r`
@@ -1382,10 +1353,6 @@ def mkIntEqExpr (a : Expr) (b : Expr) : TranslateEnvT Expr := do
 /-- Returns Int `a < b` and don't cache result. -/
 def mkIntLtExpr (a : Expr) (b : Expr) : TranslateEnvT Expr := do
   return mkApp2 (← mkIntLtOp) a b
-
-/-- Return Int `a ≤ b` and don't cache result. -/
-def mkIntLeExpr (a : Expr) (b : Expr) : TranslateEnvT Expr := do
-  return mkApp2 (← mkIntLeOp) a b
 
 /-- `mkNatNegExpr n` constructs and cache the negation of a Nat literal expression, i.e.,
      Int.negSucc (Expr.lit (Literal.natVal (n - 1))`.

@@ -174,16 +174,12 @@ def BuiltinArg.decEq (x y : BuiltinArg) : Decidable (Eq x y) :=
 instance : DecidableEq BuiltinArg := BuiltinArg.decEq
 
 -- ∀ (x : Nat) (l : BuiltinArg), ifArgVOtherwiseError x l ≠ ifArgQOtherwiseError x l ===>
--- ∀ (x : Nat) (l : BuiltinArg),
---  ¬ ( (¬ BuiltinArg.ArgQ = l → ¬ BuiltinArg.ArgV = l) ∧
---      (BuiltinArg.ArgQ = l → BuiltinArg.ArgV = l) )
+-- ∀ (l : BuiltinArg), (BuiltinArg.ArgQ = l ∨ BuiltinArg.ArgV = l)
 -- Test case to ensure that we are not wrongly performing structural equivalence on match
 -- NOTE: Reduction due to ite over function propagation rule
 #testOptimize [ "MatchStructEqUnchanged_1" ]
   ∀ (x : Nat) (l : BuiltinArg), ifArgVOtherwiseError x l ≠ ifArgQOtherwiseError x l ===>
-  ∀ (l : BuiltinArg),
-    ¬ ( (¬ BuiltinArg.ArgQ = l → ¬ BuiltinArg.ArgV = l) ∧
-        (BuiltinArg.ArgQ = l → BuiltinArg.ArgV = l) )
+  ∀ (l : BuiltinArg), (BuiltinArg.ArgQ = l ∨ BuiltinArg.ArgV = l)
 
 
 def discrAbstractInversedOne (x : List α) (y : Option α) : Bool :=

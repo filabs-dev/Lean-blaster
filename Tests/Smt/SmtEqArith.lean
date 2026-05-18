@@ -324,4 +324,6 @@ namespace Test.SmtEqArith
 #blaster (gen-cex: 0) (solve-result: 1) [∀ (x y z : Int), x > 0 → z > 0 → 0 < x + y]
 #blaster (only-optimize: 1) [∀ (x y z : Int), x > 0 → z ≥ 0 → 0 < x + z]
 
+#blaster (only-optimize: 1) [∀ (x y : Int), Int.neg x = Int.neg y ↔ x = y]
+#blaster (only-optimize: 1) [∀ (x y : Nat), Int.ofNat x = Int.ofNat y ↔ x = y]
 end Test.SmtEqArith

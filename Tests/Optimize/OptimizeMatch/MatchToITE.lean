@@ -317,7 +317,7 @@ def iteNamedPatternList (x : List Int) (y : List Nat) : Nat :=
  else if x = [-4, -6, 3] then List.length y + 3
  else List.length x + List.length y + 8
 
--- ∀ (x : List Int) (y : List Nat), matchDiscrList x y = iteDiscrList x y ===> True
+-- ∀ (x : List Int) (y : List Nat), namedPatternList x y = iteNamedPatternList x y ===> True
 #testOptimize ["MatchToITE_16"] ∀ (x : List Int) (y : List Nat), namedPatternList x y = iteNamedPatternList x y ===> True
 
 
@@ -338,6 +338,37 @@ def iteReducedMatchCons (x : List Int) (y : List Nat) : Nat :=
 #testOptimize ["MatchToITE_18"]
   ∀ (m n : Nat) (y : List Nat), namedPatternList [m, n] y = iteReducedMatchCons [m, n] y ===> True
 
+
+inductive Color where
+  | red : Color
+  | transparent : Color
+  | blue : Color
+  | black : Color
+
+def colorRank (x : Color) : Nat :=
+ match x with
+ | .black => 0
+ | .transparent => 1
+ | .blue  => 2
+ | .red  => 3
+
+def toColorDegreeOne (x : Color) : Nat :=
+  match x with
+  | .red => 2 * colorRank x
+  | .blue  => 4 * colorRank x
+  | .black => colorRank x
+  | .transparent => colorRank x
+
+def iteColorDegreeOne [DecidableEq Color] (x : Color) : Nat :=
+  if x = .red then 6
+  else if x = .blue then 8
+  else if x = .black then 0
+  else 1
+
+-- ∀ (x : Color), toColorDegreeOne x = iteColorDegreeOne x ===> True
+-- NOTE: Test cases considering mvars in last pattern
+#testOptimize ["MatchToITE_19"]
+  ∀ (x : Color) [DecidableEq Color], toColorDegreeOne x = iteColorDegreeOne x ===> True
 
 /-! Test cases to validate when match expression must NOT be normalized to "ite". -/
 

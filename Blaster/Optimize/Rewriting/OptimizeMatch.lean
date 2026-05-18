@@ -187,9 +187,11 @@ partial def isPatternMatch (lhs : Expr) (rhs : Expr) : TranslateEnvT MatchResult
 
   | Expr.app (Expr.app p@(Expr.const ``Nat.add _) (Expr.lit (Literal.natVal n1))) pn,
     Expr.app (Expr.app (Expr.const ``Nat.add _) (Expr.lit (Literal.natVal n2))) e =>
-      if n1 ≤ n2
-      then isPatternMatch pn (mkApp2 p (mkRawNatLit (Nat.sub n2 n1)) e)
-      else return .NoMatch
+      if n1 < n2 then
+        isPatternMatch pn (mkApp2 p (mkRawNatLit (Nat.sub n2 n1)) e)
+      else if n1 == n2 then
+        isPatternMatch pn e
+      else isPatternMatch (mkApp2 p (mkRawNatLit (Nat.sub n1 n2)) pn) e
 
   | Expr.app (Expr.const ``Int.ofNat _) _, Expr.app (Expr.const ``Int.neg _) (Expr.app (Expr.const ``Int.ofNat _) _)
   | Expr.app (Expr.const ``Int.neg _) _, Expr.app (Expr.const ``Int.ofNat _) _ =>
@@ -219,6 +221,12 @@ partial def isPatternMatch (lhs : Expr) (rhs : Expr) : TranslateEnvT MatchResult
 
 
 @[always_inline, inline]
+def isNoMatchResult (x : MatchResult) : Bool :=
+  match x with
+  | .NoMatch => true
+  | _ => false
+
+@[always_inline, inline]
 def isUnifyMatchResult (x : MatchResult) : Bool :=
   match x with
   | .UnifyMatch => true
@@ -245,17 +253,12 @@ def isPotentialMatchResult (x : MatchResult) : Bool :=
           - return `none`
     Assume that `m` is a match expression.
 -/
-def reduceMatch? (_f : Expr) (args : Array Expr) (mInfo : MatchInfo) (resolveArgs := false) : TranslateEnvT (Option BetaLambdaResult) := do
- let args := resolveArgsWithEqualityStack args (← get).optEnv.hypothesisContext.equalityMap
+def reduceMatch? (args : Array Expr) (mInfo : MatchInfo) (resolveArgs := false) : TranslateEnvT (Option BetaLambdaResult) := do
+ let ⟨_, _, _, _, _, _, _, _, ⟨_, equalityMap⟩, _, _, _, _, _, _⟩ := (← get).optEnv
+ let args := resolveArgsWithEqualityStack args equalityMap
  if !(← allMatchDiscrsAreCtor args mInfo.getFirstDiscrPos mInfo.getFirstAltPos) then return none
- tryReduction? args
- -- let m := mkAppN f args
- -- let useCache := !m.hasMVar
- -- if useCache then
- --   match (← get).optEnv.whnfCache.get? m with
- --   | some b => return b
- --   | none => tryReduceAndCache m args useCache
- -- else tryReduceAndCache m args useCache
+ let alts ← getMatchAlts args mInfo
+ visit_alts? args alts mInfo.getFirstAltPos mInfo.arity false
 
    where
     instantiateUnifiedMVars (mvars : Array Expr) (idx : Nat) (stop : Nat) (mAssignments : MVarAssignments) : Array Expr :=
@@ -275,9 +278,9 @@ def reduceMatch? (_f : Expr) (args : Array Expr) (mInfo : MatchInfo) (resolveArg
         let idxLhs := idx - mInfo.getFirstDiscrPos
         let pattern := lhs[idxLhs]!
         let unifyRes ← isPatternMatch pattern args[idx]!
-        if isUnifyMatchResult unifyRes
-        then visit_discrs? lhs args (idx + 1) stop (joinMatchResult matchHit unifyRes)
-        else return unifyRes
+        if isNoMatchResult unifyRes
+        then return unifyRes
+        else visit_discrs? lhs args (idx + 1) stop (joinMatchResult matchHit unifyRes)
 
     visit_alts?
       (args : Array Expr) (alts : Array Expr)
@@ -297,18 +300,6 @@ def reduceMatch? (_f : Expr) (args : Array Expr) (mInfo : MatchInfo) (resolveArg
           then return betaRes
           else return some {betaRes with betaReduced := mkAppN betaRes.betaReduced extra_args}
         else visit_alts? args alts (idx + 1) stop (isPrevPotentialMatch || isPotentialMatchResult matchHit)
-
-    @[always_inline, inline]
-    tryReduction? (args : Array Expr) : TranslateEnvT (Option BetaLambdaResult) := do
-      let alts ← getMatchAlts args mInfo
-      visit_alts? args alts mInfo.getFirstAltPos mInfo.arity false
-
-    -- @[always_inline, inline]
-    -- tryReduceAndCache (m : Expr) (args : Array Expr) (useCache : Bool) : TranslateEnvT (Option Expr) := do
-    --    let res ← tryReduction? args
-    --    unless !useCache do
-    --      updateWhnfCache m res
-    --    return res
 
     allMatchDiscrsAreCtor (args : Array Expr) (idx : Nat) (stop : Nat) : TranslateEnvT Bool := do
      if idx ≥ stop then return true
@@ -402,6 +393,7 @@ def constMatchPropagation?
         -- NOTE: we also need to set the sort type for the pulled dite to meet
         -- the return type of the embedded match
         let retType := getLambdaBody margs[mInfo.getFirstDiscrPos - 1]!
+        let retType ← if resolveArgs then pure retType else mkExpr retType
         let e1' ← pushMatchInDIteExpr cm margs idx e1
         let e2' ← pushMatchInDIteExpr cm margs idx e2
         let pInfo ← getFunEnvInfo dite_op
@@ -437,6 +429,7 @@ def constMatchPropagation?
         -- to meet the return type of the embedded match.
         let idxType := argInfo.getFirstDiscrPos - 1
         let retType := getLambdaBody margs[mInfo.getFirstDiscrPos - 1]!
+        let retType ← if resolveArgs then pure retType else mkExpr retType
         pargs ← pargs.modifyM idxType (updateMatchReturnType retType)
         let pInfo ← getFunEnvInfo argInfo.nameExpr
         if extra_args.isEmpty
@@ -472,7 +465,7 @@ def constMatchPropagation?
 def matchReduction? (f : Expr) (args : Array Expr) (mInfo : MatchInfo) (matchToIte := false) (resolveArgs := false) : TranslateEnvT (Option OptimizeStack) :=
   withLocalContext $ do
     -- try match reduction first
-    if let some r ← reduceMatch? f args mInfo resolveArgs then return some (.InitOptimizeExpr r.betaReduced r.prevMVarIdDecls)
+    if let some r ← reduceMatch? args mInfo resolveArgs then return some (.InitOptimizeExpr r.betaReduced r.prevMVarIdDecls)
     -- try to apply match constant propagation rules
     if let some r ← constMatchPropagation? f args mInfo resolveArgs then return r
     if matchToIte then
@@ -482,12 +475,16 @@ def matchReduction? (f : Expr) (args : Array Expr) (mInfo : MatchInfo) (matchToI
     else return none
 
 @[always_inline, inline]
-private def addNotEqPatternInContext
-  (h : MatchNotEqPatternMap) (discr : Expr) (pattern : Expr) : MatchNotEqPatternMap :=
-  match h.get? discr with
-  | none => h.insert discr (Std.HashSet.emptyWithCapacity.insert pattern)
-  | some pset => h.insert discr (pset.insert pattern)
-
+private def addNotEqPatternInContext (discr : Expr) (pattern : Expr) : TranslateEnvT Unit := do
+  modifyOptEnv
+    fun ⟨o1, o2, o3, o4, o5, o6, o7, o8, o9, matchInContext, o11, o12, o13, o14, o15⟩ =>
+      match matchInContext.get? discr with
+      | none =>
+          let pset := Std.HashSet.emptyWithCapacity.insert pattern
+          ⟨o1, o2, o3, o4, o5, o6, o7, o8, o9, matchInContext.insert discr pset, o11, o12, o13, o14, o15⟩
+      | some pset =>
+          let pset := pset.insert pattern
+          ⟨o1, o2, o3, o4, o5, o6, o7, o8, o9, matchInContext.insert discr pset, o11, o12, o13, o14, o15⟩
 
 def isFVarPattern (e : Expr) : Bool :=
  match e with
@@ -503,160 +500,172 @@ def optimizeNamedPattern (pe : Expr) : TranslateEnvT Expr :=
   | f@(Expr.const ``Int.neg _) => optimizePattern f pe.getAppArgs
   | _ => return pe
 
-def addNamedPatternToEqualityMap (p : Expr) (equalityMap : EqualityMap) : TranslateEnvT EqualityMap := do
+def addNamedPatternToEqualityMap (p : Expr) (updatedCtx : Bool) : TranslateEnvT Bool := do
   match p with
   | Expr.app (Expr.app (Expr.app (Expr.app (Expr.const ``namedPattern _) _t) pn) pe) _ph =>
-       let pe' ← optimizeNamedPattern (getNamedPatternExpr pe)
-       addNamedPatternToEqualityMap pe (equalityMap.insert pn pe')
+       let pe' ← mkExpr (← optimizeNamedPattern (getNamedPatternExpr pe))
+       updateEqualityMap pn pe'
+       addNamedPatternToEqualityMap pe true
   | Expr.app f a =>
-       addNamedPatternToEqualityMap a (← addNamedPatternToEqualityMap f equalityMap)
-  | _ => return equalityMap
+       addNamedPatternToEqualityMap a (← addNamedPatternToEqualityMap f updatedCtx)
+  | _ => return updatedCtx
 
 @[always_inline, inline]
-partial def unifyAndUpdateEqMap (lhs : Expr) (rhs : Expr) (equalityMap : EqualityMap) : TranslateEnvT EqualityMap := do
-  let rec visit (lhs : Expr) (rhs : Expr) (stk : List (Expr × Expr)) (equalityMap : EqualityMap) : TranslateEnvT EqualityMap := do
+partial def unifyAndUpdateEqMap (lhs : Expr) (rhs : Expr) (updatedCtx : Bool) : TranslateEnvT Bool := do
+  let rec visit (lhs : Expr) (rhs : Expr) (stk : List (Expr × Expr)) (updatedCtx : Bool) : TranslateEnvT Bool := do
     match lhs, rhs with
     | Expr.app (Expr.app (Expr.app (Expr.app (Expr.const ``namedPattern _) _t) pn) pe) _ph, _ =>
         let pe' ← optimizeNamedPattern (getNamedPatternExpr pe)
-        visit pe rhs stk (equalityMap.insert pn (← mkExpr pe'))
+        updateEqualityMap pn (← mkExpr pe')
+        visit pe rhs stk true
 
     | Expr.lit _, Expr.lit _ =>
          if exprEq lhs rhs then
            match stk with
-           | [] => return equalityMap
-           | (lhs', rhs') :: xs => visit lhs' rhs' xs equalityMap
-         else return equalityMap
+           | [] => return updatedCtx
+           | (lhs', rhs') :: xs => visit lhs' rhs' xs updatedCtx
+         else return updatedCtx
 
     | Expr.fvar _, Expr.fvar _ =>
-        let decl ← getFVarLocalDecl rhs
-        if decl.type.isType then -- polymorphic type case
-          match stk with
-          | [] => return equalityMap
-          | (lhs', rhs') :: xs => visit lhs' rhs' xs equalityMap
-        else
-          match stk with
-          | [] => return (equalityMap.insert lhs rhs)
-          | (lhs', rhs') :: xs => visit lhs' rhs' xs (equalityMap.insert lhs rhs)
+        let isType := (← inferTypeEnv rhs).isType
+        let updatedCtx := updatedCtx || !isType
+        if !isType then -- polymorphic type case
+          updateEqualityMap lhs rhs
+        match stk with
+        | [] => return updatedCtx
+        | (lhs', rhs') :: xs => visit lhs' rhs' xs updatedCtx
 
     | Expr.fvar _, _ =>
+        updateEqualityMap lhs rhs
         match stk with
-        | [] => return (equalityMap.insert lhs rhs)
-        | (lhs', rhs') :: xs => visit lhs' rhs' xs (equalityMap.insert lhs rhs)
+        | [] => return true
+        | (lhs', rhs') :: xs => visit lhs' rhs' xs true
 
     | _, Expr.fvar _ =>
-         let lhs' ← optimizeNamedPattern (getNamedPatternExpr lhs)
+         let lhs' ← mkExpr (← optimizeNamedPattern (getNamedPatternExpr lhs))
+         updateEqualityMap rhs lhs'
          match stk with
-         | [] => return (equalityMap.insert rhs (← mkExpr lhs'))
-         | (lhs', rhs') :: xs => visit lhs' rhs' xs (equalityMap.insert rhs (← mkExpr lhs'))
+         | [] => return true
+         | (lhs', rhs') :: xs => visit lhs' rhs' xs true
 
     | Expr.lit (Literal.natVal n1), _ =>
         match rhs with
         | Expr.app (Expr.app (Expr.const ``Nat.add _) (Expr.lit (Literal.natVal n2))) pn =>
              if n1 < n2
-             then return equalityMap
+             then return updatedCtx
              else
+               updateEqualityMap pn (← mkNatLitExpr (Nat.sub n1 n2))
                match stk with
-               | [] => return (equalityMap.insert pn (← mkNatLitExpr (Nat.sub n1 n2)))
-               | (lhs', rhs') :: xs => visit lhs' rhs' xs (equalityMap.insert pn (← mkNatLitExpr (Nat.sub n1 n2)))
+               | [] => return true
+               | (lhs', rhs') :: xs => visit lhs' rhs' xs true
         | _ =>
            -- case when rhs is an expression
+           updateEqualityMap rhs lhs
            match stk with
-           | [] => return (equalityMap.insert rhs lhs)
-           | (lhs', rhs') :: xs => visit lhs' rhs' xs (equalityMap.insert rhs lhs)
+           | [] => return true
+           | (lhs', rhs') :: xs => visit lhs' rhs' xs true
 
     | _, Expr.lit (Literal.natVal n2) =>
         match lhs with
         | Expr.app (Expr.app (Expr.const ``Nat.add _) (Expr.lit (Literal.natVal n1))) pn =>
              if n2 < n1
-             then return equalityMap
-             else visit pn (← mkNatLitExpr (Nat.sub n2 n1)) stk equalityMap
+             then return updatedCtx
+             else visit pn (← mkNatLitExpr (Nat.sub n2 n1)) stk updatedCtx
         | _ => throwEnvError "unifyAndUpdateEqMap: Nat constructor expected but got {reprStr lhs}"
 
     | _, Expr.lit (Literal.strVal _) =>
          match lhs.getAppFn with
-         | Expr.const ``String.mk _ => visit lhs rhs.toCtorIfLit stk equalityMap
+         | Expr.const ``String.mk _ => visit lhs rhs.toCtorIfLit stk updatedCtx
          | _ => throwEnvError "unifyAndUpdateEqMap: String constructor expected but got {reprStr lhs}"
 
     | Expr.lit (Literal.strVal _), _ =>
          match rhs.getAppFn with
-         | Expr.const ``String.mk _ => visit lhs.toCtorIfLit rhs stk equalityMap
+         | Expr.const ``String.mk _ => visit lhs.toCtorIfLit rhs stk updatedCtx
          | _ =>
            -- case when rhs is an expression
+           updateEqualityMap rhs lhs
            match stk with
-           | [] => return (equalityMap.insert rhs lhs)
-           | (lhs', rhs') :: xs => visit lhs' rhs' xs (equalityMap.insert rhs lhs)
+           | [] => return true
+           | (lhs', rhs') :: xs => visit lhs' rhs' xs true
 
     | Expr.const n1 _, Expr.const n2 _ =>
          if nameEq n1 n2 then
            match stk with
-           | [] => return equalityMap
-           | (lhs', rhs') :: xs => visit lhs' rhs' xs equalityMap
+           | [] => return updatedCtx
+           | (lhs', rhs') :: xs => visit lhs' rhs' xs updatedCtx
          else if (← isCtorName n1) && !(← isCtorName n2) then
+           updateEqualityMap rhs lhs
            match stk with
-           | [] => return (equalityMap.insert rhs lhs)
-           | (lhs', rhs') :: xs => visit lhs' rhs' xs (equalityMap.insert rhs lhs)
-         else return equalityMap
+           | [] => return true
+           | (lhs', rhs') :: xs => visit lhs' rhs' xs true
+         else return updatedCtx
 
     | Expr.const .., _ =>
           if ← isCtorExpr rhs.getAppFn
-          then return equalityMap
+          then return updatedCtx
           else
             -- case when rhs is an expression
+            updateEqualityMap rhs lhs
             match stk with
-            | [] => return (equalityMap.insert rhs lhs)
-            | (lhs', rhs') :: xs => visit lhs' rhs' xs (equalityMap.insert rhs lhs)
+            | [] => return true
+            | (lhs', rhs') :: xs => visit lhs' rhs' xs true
 
     | Expr.app (Expr.app op@(Expr.const ``Nat.add _) (Expr.lit (Literal.natVal n1))) pn,
       Expr.app (Expr.app (Expr.const ``Nat.add _) (Expr.lit (Literal.natVal n2))) e =>
-        if n1 ≤ n2
-        then visit pn (← mkExpr $ mkApp2 op (← mkNatLitExpr (Nat.sub n2 n1)) e) stk equalityMap
-        else return equalityMap
+        if n1 < n2 then
+          visit pn (← mkExpr $ mkApp2 op (← mkNatLitExpr (Nat.sub n2 n1)) e) stk updatedCtx
+        else if n1 == n2 then
+          visit pn e stk updatedCtx
+        else visit (← mkExpr $ mkApp2 op (← mkNatLitExpr (Nat.sub n1 n2)) pn) e stk updatedCtx
 
     | Expr.app (Expr.const ``Int.ofNat _) _, Expr.app (Expr.const ``Int.neg _) (Expr.app (Expr.const ``Int.ofNat _) _)
-    | Expr.app (Expr.const ``Int.neg _) _, Expr.app (Expr.const ``Int.ofNat _) _ => return equalityMap
+    | Expr.app (Expr.const ``Int.neg _) _, Expr.app (Expr.const ``Int.ofNat _) _ => return updatedCtx
 
     | Expr.app (Expr.const ``Int.negSucc _) n1, Expr.app (Expr.const ``Int.neg _) (Expr.app (Expr.const ``Int.ofNat _) n2)
     | Expr.app (Expr.const ``Int.neg _) (Expr.app (Expr.const ``Int.ofNat _) n1), Expr.app (Expr.const ``Int.negSucc _) n2 =>
-        visit n1 n2 stk equalityMap
+        visit n1 n2 stk updatedCtx
 
     | Expr.app f1 a1, Expr.app f2 a2 =>
         if ← isCtorExpr f2.getAppFn then
-          visit f1 f2 ((a1, a2) :: stk) equalityMap
+          visit f1 f2 ((a1, a2) :: stk) updatedCtx
         else if !(← isInductiveTypeExpr rhs) then
            -- case when rhs is an expression
            let lhs' ← mkExpr (← optimizeNamedPattern (getNamedPatternExpr lhs))
+           updateEqualityMap rhs lhs'
            match stk with
-           | [] => return equalityMap.insert rhs lhs'
-           | (lhs', rhs') :: xs => visit lhs' rhs' xs (equalityMap.insert rhs lhs')
+           | [] => return true
+           | (lhs', rhs') :: xs => visit lhs' rhs' xs true
         else
           match stk with
-          | [] => return equalityMap
-          | (lhs', rhs') :: xs => visit lhs' rhs' xs equalityMap
+          | [] => return updatedCtx
+          | (lhs', rhs') :: xs => visit lhs' rhs' xs updatedCtx
 
     | Expr.app .., _ =>
          if !(← isCtorExpr rhs) && (rhs.isConst || rhs.isFVar)
          then
            let lhs' ← mkExpr (← optimizeNamedPattern (getNamedPatternExpr lhs))
+           updateEqualityMap rhs lhs'
            match stk with
-           | [] => return (equalityMap.insert rhs lhs')
-           | (lhs', rhs') :: xs => visit lhs' rhs' xs (equalityMap.insert rhs lhs')
-         else return equalityMap
+           | [] => return updatedCtx
+           | (lhs', rhs') :: xs => visit lhs' rhs' xs updatedCtx
+         else return updatedCtx
 
-    | _, _ => return equalityMap
-  visit lhs rhs [] equalityMap
+    | _, _ => return updatedCtx
+  visit lhs rhs [] updatedCtx
 
 
 @[always_inline, inline]
 def updateEqMap
-  (mInfo : MatchInfo) (lhs : Array Expr) (args : Array Expr) (equalityMap : EqualityMap) : TranslateEnvT (Option EqualityMap):= do
-  let rec updateEntry (idx : Nat) (stop : Nat) (equalityMap : EqualityMap) : TranslateEnvT EqualityMap :=  do
-    if idx ≥ stop then return equalityMap
+  (mInfo : MatchInfo) (lhs : Array Expr) (args : Array Expr) (updatedCtx : Bool) : TranslateEnvT Bool := do
+  let rec updateEntry (idx : Nat) (stop : Nat) (updatedCtx : Bool) : TranslateEnvT Bool :=  do
+    if idx ≥ stop then return updatedCtx
     else
       let idxLhs := idx - mInfo.getFirstDiscrPos
       let pattern := lhs[idxLhs]!
-      updateEntry (idx + 1) stop (← addNamedPatternToEqualityMap pattern (← unifyAndUpdateEqMap pattern args[idx]! equalityMap))
-  let equalityMap' ← updateEntry mInfo.getFirstDiscrPos (mInfo.getFirstDiscrPos + mInfo.numDiscrs) equalityMap
-  if equalityMap.size == equalityMap'.size then return none else return equalityMap'
+      let updatedCtx ← unifyAndUpdateEqMap pattern args[idx]! updatedCtx
+      let updatedCtx ← addNamedPatternToEqualityMap pattern updatedCtx
+      updateEntry (idx + 1) stop updatedCtx
+  updateEntry mInfo.getFirstDiscrPos (mInfo.getFirstDiscrPos + mInfo.numDiscrs) updatedCtx
 
 
 /-- Given match info `mInfo` and `args` the arguments of a match expression of the form:
@@ -681,13 +690,18 @@ def optimizeMatchAlt
   (stack : List OptimizeStack) : TranslateEnvT (List OptimizeStack) := withLocalContext $ do
  let currIdx := altIdx - mInfo.getFirstAltPos
  let alts ← getMatchAlts args mInfo
- let mcontext ← addNotEqPatternToContext args mInfo alts (← getMatchContext) 0 currIdx
+ let ⟨_, ⟨_, localRewriteCache, _, _, _, _, _, _, ⟨_, equalityMap⟩, matchInContext, _, _, _, _, _⟩⟩ ← get
+ let updatedMCtx ← addNotEqPatternToContext args mInfo alts 0 currIdx false
+ let oldMatchContext := if updatedMCtx then some matchInContext else none
  forallTelescope alts[currIdx]! fun xs b => do
    let lhs := b.getAppArgs
    let body := betaLambda rhs xs
-   let matchCtx ← mkMatchStackContext mcontext (← updateEqMap mInfo lhs args (← get).optEnv.hypothesisContext.equalityMap)
+   let updatedEqCtx ← updateEqMap mInfo lhs args false
+   let oldEqualityMap := if updatedEqCtx then some equalityMap else none
+   let oldLocalCache := if updatedMCtx || updatedEqCtx then some localRewriteCache else none
+   let mctx ← mkMatchStackContext oldMatchContext oldEqualityMap oldLocalCache
    let lctx ← mkLocalDeclStackContext (← mkLocalContext)
-   return .InitOptimizeExpr body :: .MatchAltWaitForExpr xs lctx matchCtx :: stack
+   return .InitOptimizeExpr body :: .MatchAltWaitForExpr xs lctx mctx :: stack
 
   where
    onlyOnePattern (lhs : Array Expr) (idx : Nat) (onlyOne : Bool) : TranslateEnvT Bool := do
@@ -698,30 +712,31 @@ def optimizeMatchAlt
      else onlyOnePattern lhs (idx + 1) onlyOne
 
    updateNotEqContext
-     (h : MatchNotEqPatternMap) (idx : Nat) (start : Nat) (stop : Nat)
-     (args : Array Expr) (lhs : Array Expr) (xs : Array Expr) : TranslateEnvT MatchNotEqPatternMap := do
-     if idx ≥ stop then return h
+     (updatedCtx : Bool) (idx : Nat) (start : Nat) (stop : Nat)
+     (args : Array Expr) (lhs : Array Expr) (xs : Array Expr) : TranslateEnvT Bool := do
+     if idx ≥ stop then return updatedCtx
      else
        let pattern := lhs[idx - start]!
        if !isFVarPattern pattern then
           -- add NotEqPattern in match context only when it's a constructor
          let patternExpr ← mkForallFVars xs (usedOnly := true) pattern
-         updateNotEqContext (addNotEqPatternInContext h args[idx]! patternExpr) (idx + 1) start stop args lhs xs
-       else updateNotEqContext h (idx + 1) start stop args lhs xs
+         addNotEqPatternInContext args[idx]! patternExpr
+         updateNotEqContext true (idx + 1) start stop args lhs xs
+       else updateNotEqContext updatedCtx (idx + 1) start stop args lhs xs
 
    addNotEqPatternToContext
-     (args : Array Expr) (mInfo : MatchInfo) (alts : Array Expr) (h : MatchNotEqPatternMap) (idx : Nat)
-     (stopIdx : Nat) : TranslateEnvT MatchNotEqPatternMap := do
-     if idx ≥ stopIdx then return h
+     (args : Array Expr) (mInfo : MatchInfo) (alts : Array Expr) (idx : Nat)
+     (stopIdx : Nat) (updatedCtx : Bool) : TranslateEnvT Bool := do
+     if idx ≥ stopIdx then return updatedCtx
      else
-       let h ←
+       let updatedCtx ←
          forallTelescope alts[idx]! fun xs b => do
            let lhs := b.getAppArgs
            if ← onlyOnePattern lhs 0 false then
              -- add NotEqPattern when there is only one pattern that is a constructor
-             updateNotEqContext h mInfo.getFirstDiscrPos mInfo.getFirstDiscrPos mInfo.getFirstAltPos args lhs xs
-           else return h
-       addNotEqPatternToContext args mInfo alts h (idx + 1) stopIdx
+             updateNotEqContext updatedCtx mInfo.getFirstDiscrPos mInfo.getFirstDiscrPos mInfo.getFirstAltPos args lhs xs
+           else return updatedCtx
+       addNotEqPatternToContext args mInfo alts (idx + 1) stopIdx updatedCtx
 
 abbrev MatchElimResult := Sum Expr BetaLambdaResult
 

@@ -29,41 +29,41 @@ def discrAbstractOne (x : List α) (y : Option α) : Bool :=
 #testOptimize [ "MatchReduce_4" ] ∀ (α : Type) (x y z : α), discrAbstractOne [x, y , z] (some z) = true ===> True
 
 
-def namedPatternNat (x : Nat) (y : Nat) : Nat :=
+def namedPatternNatOne (x : Nat) (y : Nat) : Nat :=
  match x, y with
  | Nat.zero, _ => x
  | _, Nat.zero => y + 1
  | Nat.succ Nat.zero, _ => y + x
  | _, Nat.succ Nat.zero => x + y
- | r@(Nat.succ q@(Nat.succ p@(Nat.succ (Nat.succ n)))), z => n + p + q + r + z
  | r@(Nat.succ (Nat.succ n1)), Nat.succ q@(Nat.succ p@(Nat.succ (Nat.succ ((Nat.succ n2))))) => (r + n1) * n2 * p * q
+ | r@(Nat.succ q@(Nat.succ p@(Nat.succ (Nat.succ n)))), z => n + p + q + r + z
  | q@(Nat.succ (Nat.succ n)), _ => q * n * 6
 
 -- ∀ (n1 n2 : Nat),
---  namedPatternNat (Nat.succ (Nat.succ n1)) (Nat.succ (Nat.succ (Nat.succ (Nat.succ ((Nat.succ n2)))))) =
+--  namedPatternNatOne (Nat.succ (Nat.succ n1)) (Nat.succ (Nat.succ (Nat.succ (Nat.succ ((Nat.succ n2)))))) =
 --  (((n1 + 2) + n1) * n2) * (n2 + 3) * (n2 + 4) ===> True
 #testOptimize [ "MatchReduce_5" ]
   ∀ (n1 n2 : Nat),
-     namedPatternNat (Nat.succ (Nat.succ n1)) (Nat.succ (Nat.succ (Nat.succ (Nat.succ ((Nat.succ n2)))))) =
+     namedPatternNatOne (Nat.succ (Nat.succ n1)) (Nat.succ (Nat.succ (Nat.succ (Nat.succ ((Nat.succ n2)))))) =
      (((n1 + 2) + n1) * n2) * (n2 + 3) * (n2 + 4) ===> True
 
 -- ∀ (n1 n2 : Nat),
---    namedPatternNat (n1 + 2) (n2 + 5) =
+--    namedPatternNatOne (n1 + 2) (n2 + 5) =
 --    (((n1 + 2) + n1) * n2) * (n2 + 3) * (n2 + 4) ===> True
 #testOptimize [ "MatchReduce_6" ]
   ∀ (n1 n2 : Nat),
-     namedPatternNat (n1 + 2) (n2 + 5) =
+     namedPatternNatOne (n1 + 2) (n2 + 5) =
      (((n1 + 2) + n1) * n2) * (n2 + 3) * (n2 + 4) ===> True
 
-def namedPatternInt (x : Int) (y : Int) : Nat :=
+def namedPatternIntOne (x : Int) (y : Int) : Nat :=
  match x, y with
  | Int.ofNat p@Nat.zero, _ => p
  | _, Int.ofNat p@Nat.zero => p + 1
  | Int.ofNat p@(Nat.succ Nat.zero), _ => Int.toNat y + (p + Int.toNat x)
  | _, Int.ofNat (Nat.succ Nat.zero) => Int.toNat x + 3
- | Int.ofNat (Nat.succ (Nat.succ (Nat.succ (Nat.succ n)))), z => n + Int.toNat z
  | r@(Int.ofNat (Nat.succ (Nat.succ n1))), Int.ofNat (Nat.succ (Nat.succ q@(Nat.succ p@(Nat.succ ((Nat.succ n2)))))) =>
      ((Int.toNat r) + n1) * n2 * p * q
+ | Int.ofNat (Nat.succ (Nat.succ (Nat.succ (Nat.succ n)))), z => n + Int.toNat z
  | Int.negSucc Nat.zero, _ => 4
  | _, Int.negSucc Nat.zero => 5
  | Int.negSucc p@(Nat.succ q@(Nat.succ Nat.zero)), _ => 6 * p * q * Int.toNat (Int.neg x)
@@ -75,41 +75,41 @@ def namedPatternInt (x : Int) (y : Int) : Nat :=
  | Int.negSucc (Nat.succ n), _ => n * 8
 
 -- ∀ (n1 n2 : Nat),
---    namedPatternInt
+--    namedPatternIntOne
 --     (Int.ofNat (Nat.succ (Nat.succ n1)))
 --     (Int.ofNat (Nat.succ (Nat.succ (Nat.succ (Nat.succ ((Nat.succ n2))))))) =
 --     ((n1 + 2) + n1) * n2 * (n2 + 2)  * (n2 + 3) ===> True
 #testOptimize [ "MatchReduce_7" ]
   ∀ (n1 n2 : Nat),
-     namedPatternInt
+     namedPatternIntOne
       (Int.ofNat (Nat.succ (Nat.succ n1)))
       (Int.ofNat (Nat.succ (Nat.succ (Nat.succ (Nat.succ ((Nat.succ n2))))))) =
       ((n1 + 2) + n1) * n2 * (n2 + 2)  * (n2 + 3) ===> True
 
 -- ∀ (n1 n2 : Nat),
---    namedPatternInt (Int.ofNat (n1 + 2)) (Int.ofNat (n2 + 5)) =
+--    namedPatternIntOne (Int.ofNat (n1 + 2)) (Int.ofNat (n2 + 5)) =
 --     ((n1 + 2) + n1) * n2 * (n2 + 2)  * (n2 + 3) ===> True
 #testOptimize [ "MatchReduce_8" ]
   ∀ (n1 n2 : Nat),
-     namedPatternInt (Int.ofNat (n1 + 2)) (Int.ofNat (n2 + 5)) =
+     namedPatternIntOne (Int.ofNat (n1 + 2)) (Int.ofNat (n2 + 5)) =
       ((n1 + 2) + n1) * n2 * (n2 + 2)  * (n2 + 3) ===> True
 
 -- ∀ (n1 : Nat),
---    namedPatternInt
+--    namedPatternIntOne
 --      (Int.negSucc (Nat.succ (Nat.succ (Nat.succ (Nat.succ n1))))) 10 =
 --    9 + ((n1 + (n1 + 2)) + (n1 + 4)) ===> True
 #testOptimize [ "MatchReduce_9" ]
   ∀ (n1 : Nat),
-     namedPatternInt
+     namedPatternIntOne
        (Int.negSucc (Nat.succ (Nat.succ (Nat.succ (Nat.succ n1))))) 10 =
      9 + ((n1 + (n1 + 2)) + (n1 + 4)) ===> True
 
 -- ∀ (n1 : Nat),
---    namedPatternInt (- Int.ofNat (n1 + 5)) 6 =
+--    namedPatternIntOne (- Int.ofNat (n1 + 5)) 6 =
 --    5 + ((n1 + (n1 + 2)) + (n1 + 4)) ===> True
 #testOptimize [ "MatchReduce_10" ]
   ∀ (n1 : Nat),
-     namedPatternInt (- Int.ofNat (n1 + 5)) 6 =
+     namedPatternIntOne (- Int.ofNat (n1 + 5)) 6 =
      5 + ((n1 + (n1 + 2)) + (n1 + 4)) ===> True
 
 def namedPatternList (x : List Int) (y : List Nat) : Nat :=
@@ -291,15 +291,25 @@ def discrAbstractTwo (x : List α) (y : Option α) : Bool :=
       (fun (_ : List α) => False)
       (fun (_ : List α) (_ : Option α) => True) )
 
+def namedPatternNatTwo (x : Nat) (y : Nat) : Nat :=
+ match x, y with
+ | Nat.zero, _ => x
+ | _, Nat.zero => y + 1
+ | Nat.succ Nat.zero, _ => y + x
+ | _, Nat.succ Nat.zero => x + y
+ | r@(Nat.succ q@(Nat.succ p@(Nat.succ (Nat.succ n)))), z => n + p + q + r + z
+ | r@(Nat.succ (Nat.succ n1)), Nat.succ q@(Nat.succ p@(Nat.succ (Nat.succ ((Nat.succ n2))))) => (r + n1) * n2 * p * q
+ | q@(Nat.succ (Nat.succ n)), _ => q * n * 6
+
 variable (n : Nat)
--- namedPatternNat n (Nat.succ Nat.zero) ===>
+-- namedPatternNatOne n (Nat.succ Nat.zero) ===>
 -- Blaster.dite' (0 = n)
 --   (fun _ => 0)
 --   (fun _ =>
 --     Blaster.dite' (1 = n) (fun _ => 2) (fun _ => Nat.add 1 n))
 -- NOTE: normalization via match to ite rule
 #testOptimize [ "MatchReduceUnchanged_5" ] (norm-result: 1)
-  namedPatternNat n (Nat.succ Nat.zero) ===>
+  namedPatternNatOne n (Nat.succ Nat.zero) ===>
     Blaster.dite' (0 = n)
       (fun _ => 0)
       (fun _ =>
@@ -307,16 +317,16 @@ variable (n : Nat)
 
 
 variable (w : Int)
--- namedPatternInt w (Int.ofNat (Nat.succ (Nat.succ (Nat.succ (Nat.succ ((Nat.succ Nat.zero))))))) ===>
+-- namedPatternIntOne w (Int.ofNat (Nat.succ (Nat.succ (Nat.succ (Nat.succ ((Nat.succ Nat.zero))))))) ===>
 -- Blaster.dite' (Int.ofNat 0 = w)
 -- (fun _ => 0)
 -- (fun _ =>
 --     Blaster.dite' (Int.ofNat 1 = w)
 --     (fun _ => 7)
 --     (fun _ =>
---       Blaster.dite' (w < Int.ofNat 4)
+--       Blaster.dite' (w < Int.ofNat 2)
 --         (fun _ =>
---           Blaster.dite' (w < Int.ofNat 2)
+--           Blaster.dite' (w < Int.ofNat 4)
 --             (fun _ =>
 --               Blaster.dite' (Int.negSucc 0 = w)
 --               (fun _ => 4)
@@ -330,23 +340,23 @@ variable (w : Int)
 --                 )
 --               )
 --             )
---             (fun _ => 0)
+--             (fun _ => Nat.add 5 (w.toNat.sub 4))
 --          )
---         (fun _ => Nat.add 5 (w.toNat.sub 4))
+--         (fun _ => 0)
 --      )
 -- )
 -- NOTE: normalization via match to ite rule
 #testOptimize [ "MatchReduceUnchanged_6" ] (norm-result: 1)
-  namedPatternInt w (Int.ofNat (Nat.succ (Nat.succ (Nat.succ (Nat.succ ((Nat.succ Nat.zero))))))) ===>
+  namedPatternIntOne w (Int.ofNat (Nat.succ (Nat.succ (Nat.succ (Nat.succ ((Nat.succ Nat.zero))))))) ===>
   Blaster.dite' (Int.ofNat 0 = w)
   (fun _ => 0)
   (fun _ =>
       Blaster.dite' (Int.ofNat 1 = w)
       (fun _ => 7)
       (fun _ =>
-        Blaster.dite' (w < Int.ofNat 4)
+        Blaster.dite' (w < Int.ofNat 2)
           (fun _ =>
-            Blaster.dite' (w < Int.ofNat 2)
+            Blaster.dite' (w < Int.ofNat 4)
               (fun _ =>
                 Blaster.dite' (Int.negSucc 0 = w)
                 (fun _ => 4)
@@ -360,9 +370,9 @@ variable (w : Int)
                   )
                 )
               )
-              (fun _ => 0)
+              (fun _ => Nat.add 5 (w.toNat.sub 4))
            )
-          (fun _ => Nat.add 5 (w.toNat.sub 4))
+          (fun _ => 0)
        )
   )
 
@@ -481,5 +491,50 @@ variable (s : String)
         Blaster.dite' ("ccc" = String.mk [c1, c2, c3]) (fun _ => 3) fun _ =>
           Blaster.dite' ("dddd" = String.mk [c1, c2, c3]) (fun _ => 4) fun _ => 5
 
+
+variable (n1 : Nat)
+variable (n2 : Nat)
+-- namedPatternNatTwo (Nat.succ (Nat.succ n1)) (Nat.succ (Nat.succ (Nat.succ (Nat.succ ((Nat.succ n2)))))) ===>
+--  Blaster.dite' (n1 < 2)
+--  (fun _ => (Nat.add 4 n2).mul ((Nat.add 3 n2).mul (n2.mul (n1.add (Nat.add 2 n1)))))
+--  (fun _ => (((n1.add (n1.sub 2)).add (Nat.add 1 n1)).add (Nat.add 2 n1)).add (Nat.add 5 n2))
+-- NOTE: Normalized and simplified via match to ite rule
+#testOptimize [ "MatchReduceUnchanged_15" ] (norm-result: 1)
+ namedPatternNatTwo (Nat.succ (Nat.succ n1)) (Nat.succ (Nat.succ (Nat.succ (Nat.succ ((Nat.succ n2)))))) ===>
+   Blaster.dite' (n1 < 2)
+   (fun _ => (Nat.add 4 n2).mul ((Nat.add 3 n2).mul (n2.mul (n1.add (Nat.add 2 n1)))))
+   (fun _ => (((n1.add (n1.sub 2)).add (Nat.add 1 n1)).add (Nat.add 2 n1)).add (Nat.add 5 n2))
+
+-- namedPatternNatTwo (n1 + 2) (n2 + 5) ===>
+--  Blaster.dite' (n1 < 2)
+--  (fun _ => (Nat.add 4 n2).mul ((Nat.add 3 n2).mul (n2.mul (n1.add (Nat.add 2 n1)))))
+--  (fun _ => (((n1.add (n1.sub 2)).add (Nat.add 1 n1)).add (Nat.add 2 n1)).add (Nat.add 5 n2))
+#testOptimize [ "MatchReduceUnchanged_16" ] (norm-result: 1)
+  namedPatternNatTwo (n1 + 2) (n2 + 5) ===>
+   Blaster.dite' (n1 < 2)
+   (fun _ => (Nat.add 4 n2).mul ((Nat.add 3 n2).mul (n2.mul (n1.add (Nat.add 2 n1)))))
+   (fun _ => (((n1.add (n1.sub 2)).add (Nat.add 1 n1)).add (Nat.add 2 n1)).add (Nat.add 5 n2))
+
+def namedPatternIntTwo (x : Int) (y : Int) : Nat :=
+ match x, y with
+ | Int.ofNat p@Nat.zero, _ => p
+ | _, Int.ofNat p@Nat.zero => p + 1
+ | Int.ofNat p@(Nat.succ Nat.zero), _ => Int.toNat y + (p + Int.toNat x)
+ | _, Int.ofNat (Nat.succ Nat.zero) => Int.toNat x + 3
+ | Int.ofNat (Nat.succ (Nat.succ (Nat.succ (Nat.succ n)))), z => n + Int.toNat z
+ | Int.ofNat (Nat.succ (Nat.succ _)), Int.ofNat (Nat.succ (Nat.succ (Nat.succ (Nat.succ ((Nat.succ _)))))) => Int.toNat x
+ | _, _ => Int.toNat x
+
+-- ∀ (n1 n2 : Nat),
+--    namedPatternIntTwo
+--     (Int.ofNat (Nat.succ (Nat.succ n1)))
+--     (Int.ofNat (Nat.succ (Nat.succ (Nat.succ (Nat.succ ((Nat.succ n2))))))) ===>
+--  Blaster.dite' (n1 < 2) (fun _ => Nat.add 2 n1) (fun _ => (Nat.add 5 n2).add ((Nat.add 2 n1).sub 4))
+-- NOTE: Normalized and simplified via match to ite, eq and relational rules
+#testOptimize [ "MatchReduceUnchanged_17" ] (norm-result: 1)
+  namedPatternIntTwo
+   (Int.ofNat (Nat.succ (Nat.succ n1)))
+   (Int.ofNat (Nat.succ (Nat.succ (Nat.succ (Nat.succ ((Nat.succ n2))))))) ===>
+     Blaster.dite' (n1 < 2) (fun _ => Nat.add 2 n1) (fun _ => (Nat.add 5 n2).add ((Nat.add 2 n1).sub 4))
 
 end Tests.MatchReduce

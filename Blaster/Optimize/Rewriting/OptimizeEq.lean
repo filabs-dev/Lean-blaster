@@ -331,7 +331,8 @@ def arithEq? (op1 : Expr) (op2 : Expr) : TranslateEnvT (Option Expr) := do
      - ¬ e1 = ¬ e2 ==> e1 = e2 (require classical)
      - not e1 = not e2 ==> e1 = e2
      - 0 = (-e) ==> 0 = e (if Type(e) = Int)
-     - -e1 = -e2 ==> e1 = e2 (if Type(e1) = Int)
+     - Int.neg e1 = Int.neg e2 ==> e1 = e2
+     - Int.ofNat e1 = Inf.ofNat e2 ==> e1 = e2
      - 0 = x * y ==> False (if Type(x) ∈ [Nat, Int] ∧ nonZeroInHyps x ∧ nonZeroInHyps y)
      - 0 = x + y ==> False (if Type (x) = Nat ∧ (nonZeroNatInHyps x ∨ nonZeroNatInHyps y))
      - 0 = x + y ==> False (if Type (x) = Int ∧ gtZeroIntInHyps x ∧ gtZeroIntInHyps y)
@@ -367,7 +368,7 @@ def optimizeEq (f : Expr) (args: Array Expr) : TranslateEnvT Expr := do
  if let some false ← structEq? op1 op2 then return ← mkPropFalse
  if let some (e1, e2) ← notNegEqSimp? op1 op2 then return mkApp3 f eqType e1 e2
  if let some r ← zeroEqNegReduce? op1 op2 eqType then return r
- if let some (e1, e2) ← intNegEqReduce? op1 op2 then return mkApp3 f eqType e1 e2
+ if let some r ← intCtorEqReduce? op1 op2 then return r
  if let some r ← natZeroEqMulReduce? op1 op2 then return r
  if let some r ← intZeroEqMulReduce? op1 op2 then return r
  if let some r ← addNatEqZeroReduce? op1 op2 then return r
@@ -382,15 +383,20 @@ def optimizeEq (f : Expr) (args: Array Expr) : TranslateEnvT Expr := do
 
  where
    /- Given `op1` and `op2` corresponding to the operands for `Eq`,
-       - When `op1 := -x` ∧ `op2 := -y ∧ Type(x) = Int`:
-          - return `some (x, y)`
-       - Otherwise `none`.
+       - When `op1 := Int.neg x` ∧ `op2 := Int.neg y`:
+          - return `x = y`
+      - When `op1 := Int.ofNat x` ∧ `op2 := Int.ofNat y`:
+          - return `x = y`
+      - Otherwise `none`.
    -/
-   intNegEqReduce? (op1 : Expr) (op2 : Expr) : TranslateEnvT (Option (Expr × Expr)) := do
-     match intNeg? op1, intNeg? op2 with
-     | some e1, some e2 =>
+   intCtorEqReduce? (op1 : Expr) (op2 : Expr) : TranslateEnvT (Option Expr) := do
+     match op1, op2 with
+     | Expr.app (Expr.const ``Int.neg _) e1, Expr.app (Expr.const ``Int.neg _) e2 =>
+         setRestart
+         return mkApp3 f (← mkIntType) e1 e2
+     | Expr.app (Expr.const ``Int.ofNat _) e1, Expr.app (Expr.const ``Int.ofNat _) e2 =>
           setRestart
-          return (some (e1, e2))
+          return mkApp3 f (← mkNatType) e1 e2
      | _, _ => return none
 
    /- Given `op1` and `op2` corresponding to the operands for `Eq`,
@@ -436,7 +442,7 @@ def optimizeEq (f : Expr) (args: Array Expr) : TranslateEnvT Expr := do
    In fact, we can't assume that `BEq.beq` will properly be defined for user-defined types or parametric inductive types.
 
    NOTE: `BEq.beq` is expected to be unfolded if isOpaqueRelational predicate is not satisfied.
-   However, class constraint [BEq α] for which there is no defined instance the unfolding will not be performed
+   However, unfolding will not be performed for class constraint [BEq α] that does not have a defined instance
    (see `getUnfoldFunDef?`).
 
    TODO: consider additional simplification rules
@@ -458,7 +464,7 @@ def optimizeBEq (f : Expr) (args: Array Expr) : TranslateEnvT Expr := do
  if exprEq op1 op2 then return (← mkBoolTrue)
  if let some false ← structEq? op1 op2 then return (← mkBoolFalse)
  if let some r ← boolNotEqReduce? op1 op2 then return r
- return (mkApp4 f args[0]! args[1]! op1 op2)
+ return mkApp4 f args[0]! args[1]! op1 op2
 
  where
    /-- Given `op1` and `op2` corresponding to the operands for `BEq.beq`,
@@ -534,7 +540,7 @@ def optimizeDecideEq (f : Expr) (args : Array Expr) : TranslateEnvT Expr := do
           let eqExpr := mkApp3 f beq_sort beq_op1 beq_op2
           setRestart
           if bv
-          then return some eqExpr -- return when bv = true
+          then return eqExpr -- return when bv = true
           else return mkApp (← mkPropNotOp) eqExpr
       | _ => return none
     | none =>
