@@ -690,7 +690,7 @@ def optimizeMatchAlt
   (stack : List OptimizeStack) : TranslateEnvT (List OptimizeStack) := withLocalContext $ do
  let currIdx := altIdx - mInfo.getFirstAltPos
  let alts ← getMatchAlts args mInfo
- let ⟨_, ⟨_, localRewriteCache, _, _, _, _, _, _, ⟨_, equalityMap⟩, matchInContext, _, _, _, _, _⟩⟩ ← get
+ let ⟨_, ⟨_, _, localRewriteCache, _, _, _, _, _, ⟨_, equalityMap⟩, matchInContext, _, _, _, _, _⟩⟩ ← get
  let updatedMCtx ← addNotEqPatternToContext args mInfo alts 0 currIdx false
  let oldMatchContext := if updatedMCtx then some matchInContext else none
  forallTelescope alts[currIdx]! fun xs b => do

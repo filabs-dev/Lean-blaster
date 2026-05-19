@@ -166,7 +166,7 @@ def normConst (e : Expr) (stack : List OptimizeStack) : TranslateEnvT OptimizeCo
                let body ← mkExpr $ mkApp (← mkIntNegOp) intExpr
                let lam := mkLambda (← Term.mkFreshBinderName) BinderInfo.default (← mkNatType) body
                stackContinuity stack (skipCache := true) (← mkExpr lam) -- don't catch
-             else stackContinuity stack (skipCache := true) (← mkExpr e) -- don't catch
+             else stackContinuity stack (skipCache := true) (← mkIntNegSucc) -- don't catch
 
      | ``Int.le =>
           let ltExpr ← mkExpr $ mkApp2 (← mkIntLtOp) (mkBVar 0) (mkBVar 1)

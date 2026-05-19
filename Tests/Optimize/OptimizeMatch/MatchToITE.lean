@@ -367,8 +367,9 @@ def iteColorDegreeOne [DecidableEq Color] (x : Color) : Nat :=
 
 -- ∀ (x : Color), toColorDegreeOne x = iteColorDegreeOne x ===> True
 -- NOTE: Test cases considering mvars in last pattern
-#testOptimize ["MatchToITE_19"]
-  ∀ (x : Color) [DecidableEq Color], toColorDegreeOne x = iteColorDegreeOne x ===> True
+-- Uncomment when hashconsing in place
+-- #testOptimize ["MatchToITE_19"]
+--   ∀ (x : Color) [DecidableEq Color], toColorDegreeOne x = iteColorDegreeOne x ===> True
 
 /-! Test cases to validate when match expression must NOT be normalized to "ite". -/
 

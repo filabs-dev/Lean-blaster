@@ -26,6 +26,65 @@ instance : Hashable PtrExpr where
 instance : Coe Expr PtrExpr where
  coe e := ⟨e⟩
 
+structure SharedExpr where
+  expr : Expr
+
+private def hashChild (e : Expr) : UInt64 :=
+  match e with
+  | .bvar .. | .mvar .. | .const .. | .fvar .. | .sort .. | .lit .. =>
+    hash e
+  | .app .. | .letE .. | .forallE .. | .lam .. | .mdata .. | .proj .. =>
+    hashPtrExpr e
+
+private def sharedHash (e : Expr) : UInt64 :=
+  match e with
+  | .bvar .. | .mvar .. | .const .. | .fvar .. | .sort .. | .lit .. =>
+    hash e
+  | .app f a => mixHash (hashChild f) (hashChild a)
+  | .letE _ _ v b _ => mixHash (hashChild v) (hashChild b)
+  | .forallE _ d b _ | .lam _ d b _ => mixHash (hashChild d) (hashChild b)
+  | .mdata _ b => mixHash 13 (hashChild b)
+  | .proj n i b => mixHash (mixHash (hash n) (hash i)) (hashChild b)
+
+private def sharedEq (e1 e2 : Expr) : Bool :=
+  if exprEq e1 e2 then true
+  else
+    match e1 with
+    | .bvar .. | .mvar .. | .const .. | .fvar .. | .sort .. | .lit .. => e1 == e2
+    | .app f1 a1 =>
+         if let .app f2 a2 := e2
+         then exprEq f1 f2 && exprEq a1 a2
+         else false
+    | .letE _ _ v1 b1 _ =>
+         if let .letE _ _ v2 b2 _ := e2
+         then exprEq v1 v2 && exprEq b1 b2
+         else false
+    | .forallE _ d1 b1 _ =>
+         if let .forallE _ d2 b2 _ := e2
+         then exprEq d1 d2 && exprEq b1 b2
+         else false
+    | .lam _ d1 b1 _ =>
+         if let .lam _ d2 b2 _ := e2
+         then exprEq d1 d2 && exprEq b1 b2
+         else false
+    | .mdata d1 b1 =>
+         if let .mdata d2 b2 := e2
+         then exprEq b1 b2 && d1 == d2
+         else false
+    | .proj n1 i1 b1 =>
+         if let .proj n2 i2 b2 := e2
+         then n1 == n2 && i1 == i2 && exprEq b1 b2
+         else false
+
+instance : Hashable SharedExpr where
+  hash e := sharedHash e.expr
+
+instance : BEq SharedExpr where
+  beq e1 e2 := sharedEq e1.expr e2.expr
+
+instance : Coe Expr SharedExpr where
+ coe e := ⟨e⟩
+
 /-- Physically equivalence for Name. -/
 @[inline] def nameEq (n1 : Name) (n2 : Name) : Bool :=
   unsafe ptrEq n1 n2

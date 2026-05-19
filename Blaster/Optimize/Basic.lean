@@ -17,7 +17,7 @@ partial def optimizeExprAux (stack : List OptimizeStack) : TranslateEnvT Expr :=
   | .InitOptimizeExpr e mvarDecls :: xs =>
       match (← isInOptimizeEnvCache e xs mvarDecls) with
       | Sum.inl i_stack =>
-          -- trace[Optimize.expr] "optimizing {← ppExpr e}"
+          trace[Optimize.expr] "optimizing {← ppExpr e}"
           match e with
           | Expr.fvar _ =>
               match (← normFVar e i_stack) with
@@ -274,14 +274,14 @@ def optimizeExpr' (e : Expr) : TranslateEnvT Expr := do
     NOTE: This function need to be updated each time we are opacifying a new recursive function.
 -/
 def cacheOpaqueRecFun : TranslateEnvT Unit := do
-  let sharedExpr := (← get).optEnv.memCache.sharedExpr
-  callOptimize sharedExpr.natAdd
-  callOptimize sharedExpr.natSub
-  callOptimize sharedExpr.natMul
-  callOptimize sharedExpr.natBle
-  callOptimize sharedExpr.natBeq
-  callOptimize sharedExpr.natPow
-  callOptimize sharedExpr.intPow
+  let commonExpr := (← get).optEnv.memCache.commonExpr
+  callOptimize commonExpr.natAdd
+  callOptimize commonExpr.natSub
+  callOptimize commonExpr.natMul
+  callOptimize commonExpr.natBle
+  callOptimize commonExpr.natBeq
+  callOptimize commonExpr.natPow
+  callOptimize commonExpr.intPow
 
  where
    callOptimize (e : Expr) : TranslateEnvT Unit :=

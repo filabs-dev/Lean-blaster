@@ -77,8 +77,8 @@ def mkHypStackContext
   (hypMapUpdated : Bool) (oldHCtx : HypothesisContext)
   (oldCache : RewriteCacheMap) : TranslateEnvT (Option HypsStackContext) := do
   if hypMapUpdated then
-    modifyOptEnv fun ⟨o1, _, o3, o4, o5, o6, o7, o8, o9, o10, o11, o12, o13, o14, o15⟩ =>
-                     ⟨o1, Std.HashMap.emptyWithCapacity 1024, o3, o4, o5, o6, o7, o8, o9, o10, o11, o12, o13, o14, o15⟩
+    modifyOptEnv fun ⟨o1, o2, _, o4, o5, o6, o7, o8, o9, o10, o11, o12, o13, o14, o15⟩ =>
+                     ⟨o1, o2, Std.HashMap.emptyWithCapacity 1024, o4, o5, o6, o7, o8, o9, o10, o11, o12, o13, o14, o15⟩
     return some ⟨oldHCtx, oldCache⟩
   else return none
 
@@ -95,18 +95,18 @@ def mkMatchStackContext
   if oldMatchContext.isNone && oldEqualityMap.isNone && oldLocalCache.isNone then
     return ⟨oldMatchContext, oldEqualityMap, oldLocalCache⟩
   else
-    modifyOptEnv fun ⟨o1, _, o3, o4, o5, o6, o7, o8, o9, o10, o11, o12, o13, o14, o15⟩ =>
-                     ⟨o1, Std.HashMap.emptyWithCapacity 1024, o3, o4, o5, o6, o7, o8, o9, o10, o11, o12, o13, o14, o15⟩
+    modifyOptEnv fun ⟨o1, o2, _, o4, o5, o6, o7, o8, o9, o10, o11, o12, o13, o14, o15⟩ =>
+                     ⟨o1, o2, Std.HashMap.emptyWithCapacity 1024, o4, o5, o6, o7, o8, o9, o10, o11, o12, o13, o14, o15⟩
     return ⟨oldMatchContext, oldEqualityMap, oldLocalCache⟩
 
 @[always_inline, inline]
 def resetMatchContext (h : MatchStackContext) : TranslateEnvT Unit :=
   modifyOptEnv
-    fun ⟨o1, localCache, o3, o4, o5, o6, o7, o8, ⟨hypothesisMap, equalityMap⟩, matchInContext, o11, o12, o13, o14, o15⟩ =>
+    fun ⟨o1, o2, localCache, o4, o5, o6, o7, o8, ⟨hypothesisMap, equalityMap⟩, matchInContext, o11, o12, o13, o14, o15⟩ =>
       let localCache := h.oldCache.getD localCache
       let equalityMap := h.oldEqualityMap.getD equalityMap
       let matchInContext := h.oldMatchCtx.getD matchInContext
-      ⟨o1, localCache, o3, o4, o5, o6, o7, o8, ⟨hypothesisMap, equalityMap⟩, matchInContext, o11, o12, o13, o14, o15⟩
+      ⟨o1, o2, localCache, o4, o5, o6, o7, o8, ⟨hypothesisMap, equalityMap⟩, matchInContext, o11, o12, o13, o14, o15⟩
 
 @[always_inline, inline]
 def mkLocalDeclStackContext (newCtx : LocalDeclContext) : TranslateEnvT LocalDeclContext := do
@@ -170,7 +170,7 @@ def stackContinuity (stack : List OptimizeStack) (optExpr : Expr) (skipCache := 
          withLocalContext $ do
            withLocalDecl' n bi optExpr fun x => do
              let body' := instantiate1' body x
-             let ⟨_, ⟨_, localRewriteCache, _, _, _, _, _, _, hypothesisContext, _, _, _, _, _, _⟩⟩ ← get
+             let ⟨_, ⟨_, _, localRewriteCache, _, _, _, _, _, hypothesisContext, _, _, _, _, _, _⟩⟩ ← get
              let hypUpdated ← addHypotheses optExpr x (isPropBody := isProp)
              let hctx ← mkHypStackContext hypUpdated hypothesisContext localRewriteCache
              let lctx ← mkLocalDeclStackContext (← mkLocalContext)
@@ -274,7 +274,7 @@ def stackContinuity (stack : List OptimizeStack) (optExpr : Expr) (skipCache := 
            let bodyOpt := .InitOptimizeExpr (instantiate1' body x)
            let lctx ← mkLocalDeclStackContext (← mkLocalContext)
            if inDite then
-             let ⟨_, ⟨_, localRewriteCache, _, _, _, _, _, _, hypothesisContext, _, _, _, _, _, _⟩⟩ ← get
+             let ⟨_, ⟨_, _, localRewriteCache, _, _, _, _, _, hypothesisContext, _, _, _, _, _, _⟩⟩ ← get
              let hypsUpdated ← addHypotheses optExpr x
              let hypsCtx ← mkHypStackContext hypsUpdated hypothesisContext localRewriteCache
              return Sum.inl (bodyOpt :: .LambdaWaitForBody x lctx hypsCtx :: xs)
