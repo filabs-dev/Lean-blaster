@@ -170,12 +170,12 @@ partial def isPatternMatch (lhs : Expr) (rhs : Expr) : TranslateEnvT MatchResult
        -- Rhs is expected to be the same fvar (captured by physical equality)
        return .NoMatch
 
-  | Expr.const n1 _ =>
+  | Expr.const _ _ =>
        match rhs with
        | Expr.const n2 _ =>
             if exprEq lhs rhs then return .UnifyMatch
-            else if (← isCtorName n1) && !(← isCtorName n2) then return .PotentialMatch -- case when rhs is an expression
-            else return .NoMatch
+            else if (← isCtorName n2) then return .NoMatch
+            else return .PotentialMatch -- case when rhs is an expression
        | _ =>
            if ← isCtorExpr rhs.getAppFn
            then return .NoMatch
