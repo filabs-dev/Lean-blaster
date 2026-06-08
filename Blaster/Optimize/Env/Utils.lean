@@ -1,5 +1,9 @@
 import Lean
-import Blaster.Optimize.Env.Types
+import Blaster.Optimize.Env.Abstract
+import Blaster.Optimize.Env.Instantiate
+import Blaster.Optimize.Env.InstantiateMVars
+import Blaster.Optimize.Env.Replace
+import Blaster.Optimize.Env.SynthInstance
 import Blaster.Optimize.Opaque
 
 open Lean Meta
@@ -46,21 +50,6 @@ def withTranslatePattern (h : Std.HashSet FVarId) (f: TranslateEnvT α) : Transl
   return t
 
 
-/-- Return `b` if `a := b` is already in the synthesize cache
-    Otherwise, the following actions are performed:
-      - execute `b ← f ()`
-      - update cache with `a := b`
-      - return `b`
--/
-@[always_inline, inline]
-def withSynthInstanceCache (a : Expr) (f: Unit → TranslateEnvT (Option Expr)) : TranslateEnvT (Option Expr) := do
-  match (← get).optEnv.synthInstanceCache.get? a with
-  | some b => return b
-  | none =>
-      let b ← f ()
-      updateSynthCache a b
-      return b
-
 /-- Return `true` only when both hypothesisMap and matchInContext are empty and isRefHyp flag is not set -/
 @[always_inline, inline]
 def isGlobalContext (env : TranslateEnv) : Bool :=
@@ -76,7 +65,7 @@ def isGlobalContext (env : TranslateEnv) : Bool :=
 -/
 @[always_inline, inline]
 def updateOptimizeEnvCache (a : Expr) (b : Expr) (isGlobal : Bool) : TranslateEnvT Unit := do
-  -- trace[Optimize.cacheExpr] "cacheExpr {← ppExpr a} ===> {← ppExpr b}"
+  trace[Optimize.cacheExpr] "cacheExpr {← ppExpr a} ===> {← ppExpr b}"
   if isGlobal
   then updateGlobalRewriteCache a b
   else updateLocalRewriteCache a b
@@ -109,101 +98,6 @@ def isTheorem (f : Name) : TranslateEnvT Bool := do
   match (← getConstEnvInfo f) with
   | ConstantInfo.thmInfo _ => pure true
   | _ => pure false
-
-
-/-- Return `d` if there is already a synthesize instance for `cstr` in the synthesize cache.
-    Otherwise, the following actions are performed:
-     - When `LOption.some d ← trySynthInstance cstr`
-         - add `cstr := some d` to synthesize cache
-         - return `some d`
-    - When `trySynthInstance` does not return `LOption.some`:
-         - add `cstr := none` to synthesize cache
-         - return `none`
--/
-def trySynthConstraintInstance? (cstr : Expr) : TranslateEnvT (Option Expr) := do
-  withSynthInstanceCache cstr $ fun _ =>
-    try
-      match (← withConfig (λ c => {c with iota := false, proj := .no}) $ trySynthInstance cstr) with
-      | LOption.some d => return (some d)
-      | _ => return none
-    catch _ =>
-      -- catch typeCheck error due to unfolding
-      return none
-
-/-- Try to find an instance for `[Decidable e]`. -/
-def trySynthDecidableInstance? (e : Expr) (cacheDecidableCst := true) : TranslateEnvT (Option Expr) := do
-  let dCstr ← mkDecidableConstraint e cacheDecidableCst
-  trySynthConstraintInstance? dCstr
-
-/-- Same as `trySynthDecidableInstance` but throws an error when a decidable instance cannot be found. -/
-def synthDecidableInstance! (e : Expr) : TranslateEnvT Expr := do
-  let some d ← trySynthDecidableInstance? e
-    | throwEnvError "synthesize instance for [Decidable {reprStr e}] cannot be found"
-  return d
-
-/-- Same as `trySynthDecidableInstance` but cache and return the queried decidable
-    constraint when no decidable instance cannot be found.
-    In fact, after definitions have been unfolded, it can sometimes be the case
-    that Lean can't infer the proper Decidable instance. In this case, we return the queried decidable
-    instance.
--/
-def synthDecidableWithNotFound! (e : Expr) : TranslateEnvT Expr := do
-  match (← trySynthDecidableInstance? e) with
-  | none =>
-      let cstr ← mkDecidableConstraint e
-      updateSynthCache cstr cstr
-      return cstr
-  | some d => return d
-
-/-- Return `true` only when an instance for `[Inhabited n]` can be found.
-    Assume that `n` is a name expression for an inductive datatype.
--/
-@[always_inline, inline]
-def hasInhabitedInstance (n : Expr) : TranslateEnvT Bool := do
-  let inhCstr ← mkExpr (mkApp (← mkInhabitedConst) n)
-  return (← trySynthConstraintInstance? inhCstr).isSome
-
-
-/-- Return `true` only when an instance for `[LawfulBEq t beqInst]` can be found. -/
-@[always_inline, inline]
-def hasLawfulBEqInstance (t : Expr) (beqInst : Expr) : TranslateEnvT Bool := do
-  let lawfulCstr ← mkExpr (mkApp2 (← mkLawfulBEqConst) t beqInst)
-  return (← trySynthConstraintInstance? lawfulCstr).isSome
-
-
-/-- Given an expression `c` and a boolean value `b`, perform the following:
-     let d ← synthDecidableWithNotFound! c
-      - When b is `true`:
-         - return `of_decide_eq_true c d (Eq.refl true)`
-      - Otherwise:
-         - return `of_decide_eq_false c d (Eq.refl true)`
--/
-def mkOfDecideEqProof (c : Expr) (b : Bool) : TranslateEnvT Expr := do
- let eqReflInst ← mkExpr (mkApp2 (← mkEqRefl) (← mkBoolType) (← mkBoolLit b))
- let d ← synthDecidableWithNotFound! c
- if b
- then mkExpr (mkApp3 (← mkOfDecideEqTrue) c d eqReflInst)
- else mkExpr (mkApp3 (← mkOfDecideEqFalse) c d eqReflInst)
-
-/-- Given `f x₁ ... xₙ`, return `true` only when one of the following conditions is satisfied:
-     - `f := BEq.beq` with sort parameter that has a `LawfulBEq` instance
-     - `f := LT.lt` with sort parameter in `relationalCompatibleTypes`
-     - `f : LE.le` with sort parameter in `relationalCompatibleTypes`
-
-In fact, we can't assume that `BEq.beq`, `LT.lt` and `LE.le` will properly be defined
-for any user-defined types or parametric inductive types (e.g., List, Option, etc).
--/
-def isOpaqueRelational (f : Name) (args : Array Expr) : TranslateEnvT Bool := do
-  match f with
-  | `BEq.beq =>
-      if args.size < 2 then throwEnvError "isOpaqueRelational: implicit arguments expected"
-      hasLawfulBEqInstance args[0]! args[1]!
-  | `LT.lt
-  | `LE.le =>
-      if args.size < 2 then throwEnvError "isOpaqueRelational: implicit arguments expected"
-      return (isCompatibleRelationalType args[0]!)
-  | _ => return false
-
 
 /-- Return `true` if function name `f` is tagged as an opaque definition. -/
 def isOpaqueFun (f : Name) (args: Array Expr) : TranslateEnvT Bool :=
@@ -327,25 +221,6 @@ def isPartialDef (n : Name) : TranslateEnvT Bool := do
       updateIsPartialCache n b
       return b
 
-/-- Same as the default inferType in the Lean codebase but caches the result. -/
-@[always_inline, inline]
-def inferTypeEnv (e : Expr) : TranslateEnvT Expr := do
-  let useCache := !e.hasMVar
-  if useCache then
-    match (← get).optEnv.memCache.inferTypeCache.get? e with
-    | some t => return t
-    | none => inferTypeAndCache e useCache
-  else inferTypeAndCache e useCache
-
-  where
-    @[always_inline, inline]
-    inferTypeAndCache (e : Expr) (useCache : Bool) : TranslateEnvT Expr := do
-       let t ← inferType e
-       let t' ← if t.hasMVar then instantiateMVars t else pure t
-       unless !useCache do
-         updateInferTypeCache e t'
-       return t'
-
 /-- Return `true` if `e` corresponds to a class constraint expression
     (see function `isClassConstraint`).
 -/
@@ -375,7 +250,6 @@ def isInductiveTypeExpr (e : Expr) : TranslateEnvT Bool := do
  | Expr.const n _ => isInductiveType n
  | _ => return false
 
-
 structure MVarIdDecl where
   mvar : Expr
   value : Expr
@@ -400,27 +274,16 @@ instance : HAppend (Option MVarIdDecls) (Option MVarIdDecls) (Option MVarIdDecls
 
 
 @[always_inline, inline]
-def getMVarValue (mvar : Expr) : TranslateEnvT Expr := do
-  match (← get).optEnv.mAssignments.get? mvar with
-  | some v => return v
-  | none =>
-      match ← getExprMVarAssignment? mvar.mvarId! with
-      | some v => return v
-      | none => throwEnvError "getMVarValue: assignment expected for meta variable {reprStr mvar} !!!"
-
-
-@[always_inline, inline]
-unsafe def getMVarDeclsImp (mvars : Array Expr) : TranslateEnvT MVarIdDecls := do
+private unsafe def getMVarDeclsImp (mvars : Array Expr) : TranslateEnvT MVarIdDecls := do
   let rec loop (idx : USize) (stop : USize) (res : MVarIdDecls) : TranslateEnvT MVarIdDecls := do
       if idx ≥ stop then return res
       else
-         let m := mvars.uget idx lcProof
-         loop (idx + 1) stop (res.uset idx ⟨m, ← getMVarValue m⟩ lcProof)
+         let m := (mvars.uget idx lcProof)
+         loop (idx + 1) stop (res.uset idx ⟨m, ← getEnvMVarValue m⟩ lcProof)
   loop 0 mvars.usize (Array.replicate mvars.size default)
 
-@[implemented_by getMVarDeclsImp]
 def getMVarDecls (mvars : Array Expr) : TranslateEnvT MVarIdDecls :=
-  mvars.mapM (λ m => do return ⟨m, ← getMVarValue m⟩)
+  unsafe getMVarDeclsImp mvars
 
 /-- If `e` is a lambda expression, than "beta-reduce" it using assigned meta-variables w.r.t. `args` such that:
     - let types ← getLambdaBinderInstantiatedTypes e args
@@ -443,56 +306,53 @@ def getMVarDecls (mvars : Array Expr) : TranslateEnvT MVarIdDecls :=
          - return { betaReduced := betaExpr, prevMVarIdDecls := none }
 -/
 @[always_inline, inline]
-def betaLambdaEnv (lam : Expr) (args : Array Expr) (unifiedMVars := false) : TranslateEnvT BetaLambdaResult := do
+def betaLambdaEnv (lam : Expr) (args : Array Expr) : TranslateEnvT BetaLambdaResult := do
   let nbParams := Expr.getNumHeadLambdas lam
-  let (lam', types) := generalizeLambda lam args
-  let betaRes ← getBetaReduce lam' types args
-  if nbParams < args.size then
-     return { betaRes with betaReduced := mkAppN betaRes.betaReduced (args.extract nbParams args.size) }
-  else return betaRes
+  let nbArgs := args.size
+  if nbArgs == 0
+  then return ⟨lam, none⟩
+  else if lam.isLambda then
+    let nbEffective := if nbParams < nbArgs then nbParams else nbArgs
+    let betaRes ← getBetaReduce lam args nbEffective
+    if nbParams < nbArgs
+    then return { betaRes with betaReduced := ← mkAppRangeExpr betaRes.betaReduced nbParams nbArgs args }
+    else return betaRes
+  else return ⟨← mkAppNExpr lam args, none⟩
 
   where
-    getBetaReduce (e : Expr) (types : Array Expr) (args : Array Expr) : TranslateEnvT BetaLambdaResult := do
-      let unifyMVarArg (mvarArg : Expr) (mAssignments : MVarAssignments) : Expr :=
-        if unifiedMVars then
-          match mAssignments.get? mvarArg with
-          | some v => v
-          | none => mvarArg
-        else mvarArg
+    getBetaReduce (e : Expr) (args : Array Expr) (nbArgs : Nat) : TranslateEnvT BetaLambdaResult := do
       let rec updateAssignments
-        (e : Expr) (mvars : Array Expr)
+        (mvars : Array Expr)
         (val : Array Expr) (mAssignments : MVarAssignments)
-        (idx : Nat) (offset : Nat) : MVarAssignments :=
-        if offset ≥ val.size then mAssignments
+        (idx : Nat) (stop : Nat) : MVarAssignments :=
+        if idx ≥ stop then mAssignments
         else
-          match e with
-          | .lam _ _ b bi =>
-               if bi.isExplicit then
-                 let mAssignments := mAssignments.insert mvars[idx]! (unifyMVarArg val[offset]! mAssignments)
-                 updateAssignments b mvars val mAssignments (idx + 1) (offset + 1)
-               else updateAssignments b mvars val mAssignments idx (offset + 1)
-          | _ => mAssignments
+          let mAssignments := mAssignments.insert mvars[idx]! val[idx]!
+          updateAssignments mvars val mAssignments (idx + 1) stop
       let assignMVars' (mvars : Array Expr) (val : Array Expr) : TranslateEnvT Unit := do
         modifyOptEnv
           fun ⟨o1, o2, o3, o4, o5, o6, o7, o8, o9, o10, o11, o12, o13, o14, mAssignments⟩ =>
-            let mAssignments := updateAssignments lam mvars val mAssignments 0 0
+            let mAssignments := updateAssignments mvars val mAssignments 0 nbArgs
             ⟨o1, o2, o3, o4, o5, o6, o7, o8, o9, o10, o11, o12, o13, o14, mAssignments⟩
 
       let assignMVars (mvars : Array Expr) (val : Array Expr) : TranslateEnvT MVarIdDecls := do
         let decls ← getMVarDecls mvars
         assignMVars' mvars val
         return decls
-      match (← get).optEnv.memCache.betaLambdaCache.get? (e, types.size) with
+      match (← get).optEnv.memCache.betaLambdaCache.get? (e, nbArgs) with
       | some b =>
           -- assign mvars with value
           let decls ← assignMVars b.mvarArgs args
           return {betaReduced := b.betaReduced, prevMVarIdDecls := decls}
       | none =>
-          let mvars ← types.mapM (λ t => mkFreshExprMVar (some t))
-          let betaExpr := betaLambda e mvars
+          let mvars ←
+            Nat.foldM nbArgs
+             (λ _ _ acc => do return acc.push (← mkExpr (← mkFreshExprMVar none)))
+             (Array.emptyWithCapacity nbArgs)
+          let betaExpr ← betaLambdaShared e mvars
           -- update cache
           let betaDecl := { betaReduced := betaExpr, mvarArgs := mvars }
-          updateBetaLambdaCache e types.size betaDecl
+          updateBetaLambdaCache e nbArgs betaDecl
           -- assign mvars with value
           assignMVars' mvars args
           return {betaReduced := betaExpr, prevMVarIdDecls := none }
@@ -506,16 +366,17 @@ inductive ResolveTypeStack where
 /-- Same as the default `isProp` but cache result. -/
 @[inline]
 def isPropEnv (e : Expr) : TranslateEnvT Bool := do
-  let useCache := !e.hasMVar
-  if useCache then
-    match (← get).optEnv.memCache.isPropCache.get? e with
-    | some b => return b
-    | none => isPropAndCache e useCache
-  else isPropAndCache e useCache
+ let e ← if e.hasMVar then instantiateSharedMVars e else pure e
+ match (← get).optEnv.memCache.isPropCache.get? e with
+ | some b => return b
+ | none =>
+    let b ← isPropAux e
+    updatePropCache e b
+    return b
 
-  where
-    @[always_inline, inline]
-    isPropAndCache (e : Expr) (useCache : Bool) : TranslateEnvT Bool := do
+ where
+   isPropAux (e : Expr) : TranslateEnvT Bool :=
+     withLocalContext $ do
       match (← isPropQuick e) with
       | .true  => return true
       | .false => return false
@@ -524,10 +385,17 @@ def isPropEnv (e : Expr) : TranslateEnvT Bool := do
              match t with
              | Expr.sort u => u.isAlwaysZero
              | _ => false
-          let b := isPropType (← inferTypeEnv e)
-          unless !useCache do
-            updatePropCache e b
-          return b
+          return isPropType (← inferTypeEnv e)
+
+@[always_inline, inline]
+def reduceEnvProj? (e : Expr) : TranslateEnvT (Option Expr) := do
+  let e ← if e.hasMVar then instantiateSharedMVars e else pure e
+  withLocalContext $ do reduceProj? e
+
+@[always_inline, inline]
+def projectEnvCore? (e : Expr) (i : Nat) : TranslateEnvT (Option Expr) :=
+  -- NOTE : No need to instantiate MVars as projectEnvCore? is used only when `e` has been optimized.
+  withLocalContext $ do projectCore? e i
 
 
 /-- Return `true` is `t` is a potential resolvable type -/
@@ -559,8 +427,8 @@ private partial def resolveTypeAbbrevAux (s : List ResolveTypeStack) : Translate
       | Expr.const n us =>
          match (← getConstEnvInfo n) with
          | cinfo@(ConstantInfo.defnInfo _) =>
-            let auxApp ← instantiateValueLevelParams cinfo us
-            resolveTypeAbbrevAux ( .InitExpr (Expr.beta auxApp args) :: xs)
+            let auxApp ← hashcons (← instantiateValueLevelParams cinfo us)
+            resolveTypeAbbrevAux ( .InitExpr (← betaLambdaShared auxApp args) :: xs)
          | _ => resolveTypeAbbrevAux ( .ArgsExpr f args 0 args.size :: xs)
       | _ =>
          match xs with
@@ -570,7 +438,7 @@ private partial def resolveTypeAbbrevAux (s : List ResolveTypeStack) : Translate
          | _ => throwEnvError "resolveTypeAbbrevAux: unreachable case !!!"
   | .ArgsExpr f args idx stop :: xs =>
        if idx ≥ stop then
-         let t' := mkAppN f args
+         let t' ← mkAppNExpr f args
          match xs with
          | [] => return t'
          | .ArgsExpr f' args' idx' stop' :: ys' =>
@@ -580,11 +448,12 @@ private partial def resolveTypeAbbrevAux (s : List ResolveTypeStack) : Translate
   | _ => throwEnvError "resolveTypeAbbrevAux: unreachable case !!!"
 
 
-@[inline, always_inline] def resolveTypeAbbrev (t : Expr) : TranslateEnvT Expr :=
+@[inline, always_inline] def resolveTypeAbbrev (t : Expr) : TranslateEnvT Expr := do
   resolveTypeAbbrevAux [.InitExpr t]
 
 /-- Return all fvar expressions in `e`. The return array preserved dependencies between fvars,
     i.e., child fvars appear first.
+
     TODO: change function to pure tail rec call using stack-based approach
 -/
 @[inline] partial def getFVarsInExpr (e : Expr) : TranslateEnvT (Array Expr) :=
@@ -632,25 +501,6 @@ partial def isGenericParam (e : Expr) : TranslateEnvT Bool := do
  | Expr.bvar _ => throwEnvError "isGenericParam: unexpected bound variable {reprStr e}"
  | Expr.mvar .. => throwEnvError "isGenericParam: unexpected meta variable {reprStr e}"
 
-/-- Type to represent the parameters instantiating the implicit arguments for a given function.
-    (see function `getImplicitParameters`)
--/
-structure ImplicitInfo where
-  /-- Corresponds to an effective parameter for a given function (implicit or not). -/
-  effectiveArg : Expr
-
-  /-- Flag set to `true` when the effective parameter instantiates an implicit parameter. -/
-  isInstance : Bool
-
-  /-- Flag set to `true` when the effective parameter instantiates an implicit parameter
-      but is still polymorphic, i.e., predicate `isGenericParam` is satisfied.
-  -/
-  isGeneric : Bool
-
-deriving Repr, Inhabited
-
-abbrev ImplicitParameters := Array ImplicitInfo
-
 /-- Helper function for `retrieveGenericFVars` and `retrieveGenericArgs` --/
 def updateGenericArgs
   (e : Expr) (gargs : Array Expr)
@@ -692,33 +542,6 @@ def retrieveGenericFVars (params : ImplicitParameters) : TranslateEnvT (Array Ex
       args := args.push e.effectiveArg
   return args
 
-/-- Given a fun body `λ α₀ → ... λ αₙ → body` and `params` the implicit parameters info
-    for the corresponding function, perform the following actions:
-      - let A := [α₀, ..., αₙ]
-      - let B := [ A[i] | i ∈ [0..n] ∧ ¬ params[i].isInstance ]
-      - let S := [ A[i] | i ∈ [0..n] ∧ params[i].isInstance ]
-      - let R := [ params[i].effectiveArg | i ∈ [0..n] ∧ params[i].isInstance ]
-      - let β₀, .., βₘ = B
-      - return `λ β₀ → ... λ βₘ → body [S[0]/R[0]] ... [S[k]/R[k]]` with k = S.size-1
-
-    Assume that params.size ≤ n
-    TODO: change function to pure tail rec call using stack-based approach
--/
-partial def specializeLambda (fbody : Expr) (params : ImplicitParameters) : Expr :=
-  let rec visit (idx : Nat) (stop : Nat) (e : Expr) (k : Expr → Expr) : Expr :=
-    if idx ≥ stop then k e
-    else
-      match e with
-      | Expr.lam n t b bi =>
-         let p := params[idx]!
-         if !p.isInstance then
-           visit (idx + 1) stop b fun b' =>
-             k (Expr.lam n t b' bi)
-         else
-           visit (idx + 1) stop (Expr.beta e #[p.effectiveArg]) k
-      | _ => k e
-  visit 0 (params.size) fbody (λ e => e)
-
 /-- Given `f` a function name expression, `params` its implicit parameters info (see `getImplicitParameters`),
     and `fbody` corresponding the recursive definition for `f`, perform the following actions:
       - let fbody' be `fbody` in which the recurisve call is annotated with `_solver.recursivecall`
@@ -726,28 +549,21 @@ partial def specializeLambda (fbody : Expr) (params : ImplicitParameters) : Expr
           - return fbody'
       - Otherwise:
           - let genFVars ← retrieveGenericFVars params
-          - return mkLambdaFVars genFVars (specializeLambda fbody' params) (usedOnly := true)
-    An error is triggered when `f` is not a name expression.
+          - return mkLambdaFVarsExpr genFVars (specializeLambda fbody' params) (usedOnly := true)
 -/
 partial def generalizeRecCall (f : Expr) (params: ImplicitParameters) (fbody : Expr) : TranslateEnvT Expr := do
- match f with
- | Expr.const n _  =>
-     let fbody' := fbody.replace (replacePred n)
-     if !(params.any (λ p => p.isInstance)) then
-       return fbody'
-     else
-       let genFVars ← retrieveGenericFVars params
-       mkLambdaFVars genFVars (specializeLambda fbody' params) (usedOnly := true)
- | _ => throwEnvError "generalizeRecCall: name expression expected but got {reprStr f}"
+  let fbody' ← replaceShared fbody replacePred
+  if !(params.any (λ p => p.isInstance)) then
+    return fbody'
+  else
+    let genFVars ← retrieveGenericFVars params
+    mkLambdaFVarsExpr genFVars (← specializeLambda fbody' params)
 
 where
-  replacePred (n : Name) (e : Expr) : Option Expr := do
-   match e.getAppFn with
-   | Expr.const rn _ =>
-      if rn == n
-      then some (tagAsRecursiveCall e)
-      else none
-   | _ => none
+  replacePred (e : Expr) : TranslateEnvT (Option Expr) := do
+    if exprEq (e.getAppFn) f
+    then tagAsRecursiveCall e
+    else return none
 
 
 /-- Return `fₙ` if `body[mkAnnotation `_solver.recursivecall _'/_recFun α₁ ... αₖ x₁ ... xₙ] := fₙ` is already
@@ -764,12 +580,13 @@ where
         (if required) for all cases. This is essential to avoid performing structural equivalence check again on an
         already handled recursive function.
     Assumes that:
+
       - `f` is either a function name expression or a fully/partially instantiated polymorphic function (see `getInstApp`)
       - an entry exists for each opaque recursive function in `recFunMap` before optimization is performed
         (see function `cacheOpaqueRecFun`).
 -/
 partial def storeRecFunDef (f : Expr) (params : ImplicitParameters) (body : Expr) : TranslateEnvT Expr := do
-  let body' := body.replace (replacePred (← mkExpr (mkConst internalRecFun)))
+  let body' ← replaceShared body (replacePred (← internalRecFunExpr))
   -- update polymorphic instance cache
   updateRecFunInst f body'
   match (← get).optEnv.recFunMap.get? body' with
@@ -779,16 +596,16 @@ partial def storeRecFunDef (f : Expr) (params : ImplicitParameters) (body : Expr
      return f
 
 where
-  replacePred (recFun : Expr) (e : Expr) : Option Expr := do
+  replacePred (recFun : Expr) (e : Expr) : TranslateEnvT (Option Expr) := do
    match toTaggedRecursiveCall? e with
    | some b =>
         let mut margs := b.getAppArgs
         -- replace any occurrence in args first
         for i in [:margs.size] do
-           margs := margs.modify i (.replace (replacePred recFun))
+           margs ← margs.modifyM i (λ a => replaceShared a (replacePred recFun))
         if params.isEmpty then
           -- case when function does not have any implicit parameters and is passed as argument (HOF)
-          some (mkAppN recFun margs)
+          mkAppNExpr recFun margs
         else
           let mut effectiveArgs := #[]
           for h1 : i in [:margs.size] do
@@ -797,8 +614,8 @@ where
                if params[i].isGeneric || !(params[i].isInstance)
                then effectiveArgs := effectiveArgs.push margs[i]
              else effectiveArgs := effectiveArgs.push margs[i] -- case when f is partially applied
-          some (mkAppN recFun effectiveArgs)
-   | _ => none
+          mkAppNExpr recFun effectiveArgs
+   | _ => return none
 
 /-- Given `instApp` corresponding either to a function name expression or
     to a fully/partially instantiated polymorphic function (see function `getInstApp`),

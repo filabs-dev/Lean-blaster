@@ -35,7 +35,7 @@ partial def optimizeExprAux (stack : List OptimizeStack) : TranslateEnvT Expr :=
               | Sum.inl stack' => optimizeExprAux stack'
 
           | Expr.lit .. => -- number or string literal
-              match (← stackContinuity i_stack (← mkExpr e)) with
+              match (← stackContinuity i_stack e) with
               | Sum.inr e' => return e'
               | Sum.inl stack' => optimizeExprAux stack'
 
@@ -52,7 +52,7 @@ partial def optimizeExprAux (stack : List OptimizeStack) : TranslateEnvT Expr :=
              -- check if f is a lambda term
              if f.isLambda then
                -- perform beta reduction and apply optimization
-               let betaRes ← withLocalContext $ do betaLambdaEnv f ras
+               let betaRes ← betaLambdaEnv f ras
                optimizeExprAux (.InitOptimizeExpr betaRes.betaReduced betaRes.prevMVarIdDecls :: i_stack)
              else
                -- set inFunApp flag before optimizing `f`
@@ -87,7 +87,7 @@ partial def optimizeExprAux (stack : List OptimizeStack) : TranslateEnvT Expr :=
 
   | .InitNonFunOptimizeArgs f args idx stopIdx :: xs =>
          -- try to apply funPropagation to avoid optimizing ite/match multiple times
-         if let some r ← withLocalContext $ do funPropagation? f args (resolveArgs := true) then
+         if let some r ← funPropagation? f args (resolveArgs := true) then
            optimizeExprAux (r :: xs)
          else optimizeExprAux (.NonFunOptimizeArgs f args idx stopIdx :: xs)
 
@@ -114,7 +114,7 @@ partial def optimizeExprAux (stack : List OptimizeStack) : TranslateEnvT Expr :=
               -- only optimizing match return type and discriminators first
               optimizeExprAux (.MatchChoiceOptimizeDiscrs f args pInfo (mInfo.getFirstDiscrPos - 1) mInfo :: xs)
          -- try to apply funPropagation to avoid optimizing ite/match multiple times
-         else if let some r ← withLocalContext $ do funPropagation? f args (reorderArgs := true) (resolveArgs := true) then
+         else if let some r ← funPropagation? f args (reorderArgs := true) (resolveArgs := true) then
            optimizeExprAux (r :: xs)
          -- apply optimization on remaining explicit parameters before reduction
          else optimizeExprAux (.AppOptimizeExplicitArgs f args startIdx args.size pInfo none :: xs)
@@ -148,10 +148,9 @@ partial def optimizeExprAux (stack : List OptimizeStack) : TranslateEnvT Expr :=
          -- unfold non-recursive and non-opaque functions
          -- NOTE: beta reduction performed by getUnfoldFunDef? when rf is a lambda term
          -- NOTE: we can only unfold once all parameters have been optimized.
-         else if let some r ← getUnfoldFunDef? f args then
+         else if let some fdef ← getUnfoldFunDef? f args then
            -- trace[Optimize.unfoldDef] "unfolding function definition {reprStr f} {reprStr args} => {reprStr fdef}"
-           let fdef := r.betaReduced
-           optimizeExprAux (.InitOptimizeExpr fdef r.prevMVarIdDecls :: xs)
+           optimizeExprAux (.InitOptimizeExpr fdef.betaReduced fdef.prevMVarIdDecls :: xs)
          -- normalizing partially apply function after unfolding non-opaque functions
          else if let some pe ← normPartialFun? f args then
            -- trace[Optimize.normPartial] "normalizing partial function {reprStr f} {reprStr args} => {reprStr pe}"
@@ -188,10 +187,8 @@ partial def optimizeExprAux (stack : List OptimizeStack) : TranslateEnvT Expr :=
       match e with
       | Expr.forallE n t b bi =>
           let stack' ←
-            withLocalContext $ do
-              withLocalDecl' n bi t fun x => do
-              let lctx ← mkLocalDeclStackContext (← mkLocalContext)
-              pure $ .MatchLhsSkipForallType (instantiate1' b x) :: .MatchLhsForallWaitForBody x lctx :: xs
+            withLocalDecl' n bi t fun x => do
+              pure $ .MatchLhsSkipForallType (← instantiateShared1 b x) :: .MatchLhsForallWaitForBody x :: xs
           optimizeExprAux stack'
       | _ => optimizeExprAux (.InitOptimizeExpr e :: xs) -- optimize lhs body
 
@@ -202,7 +199,7 @@ partial def optimizeExprAux (stack : List OptimizeStack) : TranslateEnvT Expr :=
     finalizeNonFunApp (f : Expr) (args : Array Expr) (stack : List OptimizeStack) : TranslateEnvT OptimizeContinuity := do
       if ← isCtorExpr f
       then optimizeConstApp f args stack
-      else stackContinuity stack (← mkAppExpr f args)
+      else stackContinuity stack (← mkAppNExpr f args)
 
     /-- Given `e := Expr.fVar fv` perform the following:
          - When `some v := fv.getValue?`
@@ -211,11 +208,10 @@ partial def optimizeExprAux (stack : List OptimizeStack) : TranslateEnvT Expr :=
              - return `stackContinuity stack (← mkExpr e)`
     -/
     @[always_inline, inline]
-    normFVar (e : Expr) (stack : List OptimizeStack) : TranslateEnvT OptimizeContinuity :=
-      withLocalContext $ do
-        match ← e.fvarId!.getValue? with
-        | none => stackContinuity stack (← mkExpr e)
-        | some v => return Sum.inl (.InitOptimizeExpr v :: stack)
+    normFVar (e : Expr) (stack : List OptimizeStack) : TranslateEnvT OptimizeContinuity := do
+      match ← e.fvarId!.getEnvValue? with
+      | none => stackContinuity stack e
+      | some v => return Sum.inl (.InitOptimizeExpr (← hashcons v) :: stack)
 
 
     @[always_inline, inline]
@@ -238,8 +234,7 @@ partial def optimizeExprAux (stack : List OptimizeStack) : TranslateEnvT Expr :=
     @[always_inline, inline]
     optimizeExplicitArgs
      (f : Expr) (args : Array Expr) (idx : Nat) (stopIdx : Nat) (pInfo : FunEnvInfo) (mInfo : Option MatchInfo)
-     (stack : List OptimizeStack) (nxtStack : List OptimizeStack) : TranslateEnvT (List OptimizeStack) :=
-     withLocalContext $ do
+     (stack : List OptimizeStack) (nxtStack : List OptimizeStack) : TranslateEnvT (List OptimizeStack) := do
       if isBlasterDiteConst f then
          -- NOTE: optimization on Blaster.dite' cond already performed at this stage
          -- and idx starts as from 2 (see continuation for DiteChoiceWaitForCond)
@@ -254,20 +249,13 @@ partial def optimizeExprAux (stack : List OptimizeStack) : TranslateEnvT Expr :=
          else return (.InitOptimizeExpr args[idx]! :: stack)
       else if pInfo.paramsInfo[idx]!.isProp && !(← isNotFun args[idx]!.getAppFn) then
         -- NOTE: We don't optimize proof arguments
-        return (.AppOptimizeExplicitArgs f (args.set! idx (← mkExpr args[idx]!)) (idx + 1) stopIdx pInfo mInfo :: nxtStack)
+        return (.AppOptimizeExplicitArgs f args (idx + 1) stopIdx pInfo mInfo :: nxtStack)
       else return (.InitOptimizeExpr args[idx]! :: stack)
 
 
 @[always_inline, inline]
 def optimizeExpr (e : Expr) : TranslateEnvT Expr :=
   optimizeExprAux [.InitOptimizeExpr e]
-
-/-- Same as optimizeExpr but updates local context before optimizing expression -/
-@[always_inline, inline]
-def optimizeExpr' (e : Expr) : TranslateEnvT Expr := do
-  -- set start local context
-  updateLocalContext (← mkLocalContext)
-  optimizeExprAux [.InitOptimizeExpr e ]
 
 /-- Populate the `recFunInstCache` with opaque recursive function definition.
     This function need to be call before performing optimization on a lean expression.
@@ -287,16 +275,24 @@ def cacheOpaqueRecFun : TranslateEnvT Unit := do
    callOptimize (e : Expr) : TranslateEnvT Unit :=
      discard $ optimizeExprAux [.InitOpaqueRecExpr e #[]]
 
+
 /-- Perform the following actions:
       - populate the recFunInstCache with default recursive function definitions.
       - optimize expression `e`
 -/
-def Optimize.main (e : Expr) : TranslateEnvT Expr := do
-  -- set start local context
-  updateLocalContext (← mkLocalContext)
+def Optimize.mainAux (e : Expr) (applyHashCons := true) : TranslateEnvT Expr := do
   -- populate recFunInstCache with recursive function definition.
   cacheOpaqueRecFun
-  optimizeExpr e
+  -- hash cons expression before optimization
+  if applyHashCons
+  then optimizeExpr (← hashcons e)
+  else optimizeExpr e
+
+/-- Same as mainAux but set localContext -/
+def Optimize.main (e : Expr) (applyHashCons := true) : TranslateEnvT Expr := do
+  -- set start local context
+  updateLocalContext (← mkLocalContext)
+  Optimize.mainAux e applyHashCons
 
 
 /-- Optimize an expression using the given solver options.

@@ -31,15 +31,13 @@ structure SharedExpr where
 
 private def hashChild (e : Expr) : UInt64 :=
   match e with
-  | .bvar .. | .mvar .. | .const .. | .fvar .. | .sort .. | .lit .. =>
-    hash e
-  | .app .. | .letE .. | .forallE .. | .lam .. | .mdata .. | .proj .. =>
-    hashPtrExpr e
+  | .bvar .. | .mvar .. | .const .. | .fvar .. | .sort .. | .lit .. => hash e
+  | .app .. | .letE .. | .forallE .. | .lam .. | .mdata .. | .proj .. => hashPtrExpr e
+
 
 private def sharedHash (e : Expr) : UInt64 :=
   match e with
-  | .bvar .. | .mvar .. | .const .. | .fvar .. | .sort .. | .lit .. =>
-    hash e
+  | .bvar .. | .mvar .. | .const .. | .fvar .. | .sort .. | .lit .. => hash e
   | .app f a => mixHash (hashChild f) (hashChild a)
   | .letE _ _ v b _ => mixHash (hashChild v) (hashChild b)
   | .forallE _ d b _ | .lam _ d b _ => mixHash (hashChild d) (hashChild b)
@@ -85,9 +83,25 @@ instance : BEq SharedExpr where
 instance : Coe Expr SharedExpr where
  coe e := ⟨e⟩
 
+
+structure PtrName where
+  name : Name
+
 /-- Physically equivalence for Name. -/
 @[inline] def nameEq (n1 : Name) (n2 : Name) : Bool :=
   unsafe ptrEq n1 n2
+
+abbrev hashPtrName (n : PtrName) : UInt64 :=
+  unsafe (ptrAddrUnsafe n.name >>> 3).toUInt64
+
+instance : BEq PtrName where
+  beq n1 n2 := nameEq n1.name n2.name
+
+instance : Hashable PtrName where
+  hash n := hashPtrName n
+
+instance : Coe Name PtrName where
+ coe n := ⟨n⟩
 
 
 def getAppFnWithArgsAux : Expr → Array Expr → Nat → (Expr × Array Expr)
@@ -100,17 +114,20 @@ def getAppFnWithArgsAux : Expr → Array Expr → Nat → (Expr × Array Expr)
   let nargs := e.getAppNumArgs
   getAppFnWithArgsAux e (Array.replicate nargs dummy) (nargs-1)
 
-/--
-`mkAppNWithSetAt f #[a₀, ..., aₙ] i e` constructs the application `f a₀ a₁ aᵢ₋₁ e ... aₙ`.
--/
-@[always_inline, inline]
-def mkAppNWithSetAt (f : Expr) (args : Array Expr) (idx : Nat) (e : Expr) : Expr :=
-  (args.foldl (λ (acc, i) a => if i == idx then (mkApp acc e, (i + 1)) else (mkApp acc a, (i + 1))) (f, 0)).1
 
+/-- Return a function and its arguments with extra args appended -/
 @[always_inline, inline]
-def instantiate1' (e : Expr) (subst : Expr) : Expr :=
-  if e.hasLooseBVars then e.instantiate1 subst else e
+def getAppFnArgsWithExtraRange (e : Expr) (beginIdx endIdx : Nat) (args : Array Expr) : (Expr × Array Expr) :=
+  let dummy := mkSort levelZero
+  let nargs := e.getAppNumArgs
+  let nbSize := nargs + endIdx - beginIdx
+  let repArray := go beginIdx endIdx nargs (Array.replicate nbSize dummy)
+  getAppFnWithArgsAux e repArray (nargs-1)
 
+  where
+    go (i : Nat) (stop : Nat) (offset : Nat) (repArray : Array Expr) : Array Expr :=
+      if i ≥ stop then repArray
+      else go (i + 1) stop (offset + 1) (repArray.set! offset args[i]!)
 
 /-- Return `true` if e contains free / bounded variables. -/
 @[always_inline, inline]
@@ -122,9 +139,9 @@ structure stkEntry where
  deriving Inhabited
 
 /-- Return true iff `e` contains a free variable `v`. -/
-@[always_inline, inline] unsafe def containsFVarImp (e : Expr) (v : FVarId) : Bool :=
-  let rec visit (e : Expr) (stk : Array stkEntry) (cache : Std.HashSet Expr) :=
-    let skipToNext (xs : Array stkEntry) (cache : Std.HashSet Expr) : Bool :=
+@[always_inline, inline] private unsafe def containsFVarImp (e : Expr) (v : FVarId) : Bool :=
+  let rec visit (e : Expr) (stk : Array stkEntry) (cache : Std.HashSet PtrExpr) :=
+    let skipToNext (xs : Array stkEntry) (cache : Std.HashSet PtrExpr) : Bool :=
       if xs.usize > 0 then
         let topIdx := xs.usize - 1
         let res := xs.uget topIdx lcProof
@@ -132,7 +149,7 @@ structure stkEntry where
         let cache := cache.insert res.prev
         visit res.next xs cache
       else false
-    let continuity (xs : Array stkEntry) (cache : Std.HashSet Expr) : Bool :=
+    let continuity (xs : Array stkEntry) (cache : Std.HashSet PtrExpr) : Bool :=
       if xs.usize > 0 then
         let topIdx := xs.usize - 1
         let res := xs.uget topIdx lcProof
@@ -171,15 +188,11 @@ structure stkEntry where
         | _ => continuity stk cache
   visit e (Array.emptyWithCapacity e.approxDepth.toNat) (Std.HashSet.emptyWithCapacity)
 
-@[implemented_by containsFVarImp]
-def containsFVar (e : Expr) (v : FVarId) : Bool := e.containsFVar v
-
-/-- Return `true` if `v` occurs at least once in `e`. -/
 @[always_inline, inline]
-def fVarInExpr (v : FVarId) (e : Expr) : Bool :=
- if e.hasFVar
- then containsFVar e v
- else false
+def containsFVar (e : Expr) (v : FVarId) : Bool :=
+  if e.hasFVar
+  then unsafe containsFVarImp e v
+  else false
 
 
 /-- Return `true` only when the given expression is a `.sort u` such that `u ≠ .zero`. -/
@@ -315,6 +328,7 @@ def isBoolCtor (e : Expr) : Bool :=
 def isNotExprOf (e1 : Expr) (e2 : Expr) : Bool :=
   match propNot? e1 with
   | some op => exprEq e2 op
+
   | _ => false
 
 /-- Return `true` when `e1 := not ne ∧ ne =ₚₜᵣ e2`. Otherwise `false`.
@@ -548,20 +562,20 @@ def isIntNegExprOf (e1: Expr) (e2 : Expr) : Bool :=
 /-- Determine if `e` is an `Blaster.ite'` expression and return its corresponding arguments.
     Otherwise return `none`.
 -/
-@[always_inline, inline] def ite'? (e : Expr) : Option (Expr × Expr × Expr × Expr × Expr) :=
+@[always_inline, inline] def ite'? (e : Expr) : Option (Expr × Expr × Expr × Expr) :=
   match e with
-  | Expr.app (Expr.app (Expr.app (Expr.app p@(Expr.const ``Blaster.ite' _) psort) pcond) e1) e2 =>
-      some (p, psort, pcond, e1, e2)
+  | Expr.app (Expr.app (Expr.app (Expr.app (Expr.const ``Blaster.ite' _) psort) pcond) e1) e2 =>
+      some (psort, pcond, e1, e2)
   | _ => none
 
 
 /-- Determine if `e` is an `Blaster.dite'` expression and return its corresponding arguments.
     Otherwise return `none`.
 -/
-@[always_inline, inline] def dite'? (e : Expr) : Option (Expr × Expr × Expr × Expr × Expr) :=
+@[always_inline, inline] def dite'? (e : Expr) : Option (Expr × Expr × Expr × Expr) :=
   match e with
-  | Expr.app (Expr.app (Expr.app (Expr.app p@(Expr.const ``Blaster.dite' _) psort) pcond) e1) e2 =>
-      some (p, psort, pcond, e1, e2)
+  | Expr.app (Expr.app (Expr.app (Expr.app (Expr.const ``Blaster.dite' _) psort) pcond) e1) e2 =>
+      some (psort, pcond, e1, e2)
   | _ => none
 
 /-- Return `true` only when `e := Expr.const ``Blaster.dite' _`
@@ -609,80 +623,6 @@ def isIntValue? (e : Expr) : Option Int :=
         | _ => none
     | none => none
   | _ => none
-
-
-/-- Given `e` of the form `∀ (a₁ : A₁) ... (aₙ : Aₙ), B[a₁, ..., aₙ]`
-    and `p₁ : A₁, ... pₘ : Aₙ`, return `B[p₁, ..., pₘ]`.
--/
-partial def betaForAll (e : Expr) (args : Array Expr) : Expr :=
-  let rec visit (i : Nat) (e : Expr) : Expr :=
-    if h : i < args.size then
-       match e with
-       | Expr.forallE _ _ b _ => visit (i + 1) (instantiate1' b args[i])
-       | _ => e
-    else e
-  visit 0 e
-
-@[always_inline, inline] def betaLambda (e : Expr) (args : Array Expr) : Expr :=
-  let finish (e : Expr) (i : Nat) :=
-    if !e.hasLooseBVars then e
-    else e.instantiateRevRange 0 i args
-  let rec visit (e : Expr) (i : Nat) :=
-    if i < args.size then
-      match e with
-      | .lam _ _ b _ => visit b (i + 1)
-      | _ => mkAppN (finish e i) (args.extract i args.size)
-    else finish e i
-  if args.isEmpty then e
-  else visit e 0
-
-/-- Given a lambda-expression `(a₁ : α₁) → ... → (aₙ : αₙ) → _` to be "beta-reduced" with `args`, return:
-       #[ tᵢ | i ∈ [1..n],
-              isFVar args[i] → τᵢ = Type args[i] ∧
-              ¬ isFVar args[i] → τᵢ = args[i] ∧
-              isExplicit aᵢ → tᵢ = instantiateRevRange αᵢ 0 (i - 1) #[t₁,.., tᵢ₋₁] ∧
-              ¬ isExplicit aᵢ → tᵢ = instantiateRevRange τᵢ 0 (i - 1) #[t₁,.., tᵢ₋₁] ]
--/
-@[always_inline, inline]
-def getLambdaBinderInstantiatedTypes (e : Expr) (args : Array Expr) : Array Expr :=
-  let rec loop (e : Expr) (types : Array Expr) (i : Nat) (stop : Nat) : Array Expr :=
-    if i < stop then
-      match e with
-      | .lam _ t b bi =>
-           if !bi.isExplicit then
-             loop b (types.push args[i]!) (i + 1) stop
-           else
-             let t := t.instantiateRevRange 0 types.size types
-             loop b (types.push t) (i + 1) stop
-      | _ => types
-    else types
-  loop e (Array.emptyWithCapacity args.size) 0 args.size
-
-partial def generalizeLambda (e : Expr) (args : Array Expr) : (Expr × Array Expr) :=
-  let rec visit (idx : Nat) (stop : Nat) (e : Expr) (types : Array Expr) : (Expr × Array Expr) :=
-    if idx ≥ stop then (e, types)
-    else
-      match e with
-      | Expr.lam _n t b bi =>
-         if bi.isExplicit then
-           let types := types.push t
-           let (b', types) := visit (idx + 1) stop b types
-           (Expr.updateLambda! e bi t b', types)
-         else visit (idx + 1) stop (instantiate1' b args[idx]!) types
-      | _ => (e, types)
-  visit 0 args.size e (Array.emptyWithCapacity args.size)
-
-/-- `(fun x => e) a` ==> `e[x/a]`. -/
-def headBeta' (e : Expr) : Expr :=
-  let f := e.getAppFn'
-  if f.isLambda then betaLambda f e.getAppArgs else e
-
-/-- Return `true` only when e is a FVar of type `∀ α₀ → ... → αₙ`. -/
-@[always_inline, inline]
-def isQuantifiedFun (e : Expr) : MetaM Bool :=
-  match e with
-  | Expr.fvar v => return (← v.getType).isForall
-  | _ => return false
 
 /-- Remove `outParam` application if encountered. -/
 def removeOutParam : Expr → Expr

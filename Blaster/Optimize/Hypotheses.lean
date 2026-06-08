@@ -54,7 +54,8 @@ def nonZeroNatInHyps (e : Expr) : TranslateEnvT Bool := do
      let zero_lt ← mkNatLtExpr zero_nat e
      if hyps.contains zero_lt then return true
      let zero_eq ← mkNatEqExpr zero_nat e
-     return hyps.contains (mkApp (← mkPropNotOp) zero_eq)
+     let not_eq_zero ← mkAppExpr (← mkPropNotOp) zero_eq
+     return hyps.contains not_eq_zero
 
 /-- Return `true` only when one of the following conditions is satisfied:
       - e := N ∧ N < 0
@@ -106,7 +107,7 @@ def nonZeroIntInHyps (e : Expr) : TranslateEnvT Bool := do
      let lt_zero ← mkIntLtExpr e zero_int
      if hyps.contains lt_zero then return true
      let zero_eq ← mkIntEqExpr zero_int e
-     return hyps.contains (mkApp (← mkPropNotOp) zero_eq)
+     return hyps.contains (← mkAppExpr (← mkPropNotOp) zero_eq)
 
 /-- Return `true` only when one of the following conditions is satisfied:
       - e := N ∧ N ≥ 0
@@ -127,7 +128,7 @@ def geqZeroIntInHyps (e : Expr) : TranslateEnvT Bool := do
      let zero_eq ← mkIntEqExpr zero_int e
      if hyps.contains zero_eq then return true
      let lt_zero ← mkIntLtExpr e zero_int
-     return hyps.contains (mkApp (← mkPropNotOp) lt_zero)
+     return hyps.contains (← mkAppExpr (← mkPropNotOp) lt_zero)
 
 /-- Return `true` only when one of the following conditions is satisfied:
       - e := N ∧ N ≤ 0
@@ -149,7 +150,7 @@ def leqZeroIntInHyps (e : Expr) : TranslateEnvT Bool := do
      let zero_eq ← mkIntEqExpr zero_int e
      if hyps.contains zero_eq then return true
      let zero_lt ← mkIntLtExpr zero_int e
-     return hyps.contains (mkApp (← mkPropNotOp) zero_lt)
+     return hyps.contains (← mkAppExpr (← mkPropNotOp) zero_lt)
 
 /-- Given `ne` the operand for `Not` expression referenced by hypothesis `h`, perform the following:
      - When `ne := false = e`
@@ -163,7 +164,7 @@ def leqZeroIntInHyps (e : Expr) : TranslateEnvT Bool := do
 def notBoolEq? (ne : Expr) (h : Expr) : TranslateEnvT (Option (Expr × Expr)) := do
   if let some (r, op2, boolLit) ← notEqSimp? ne then
      let proofOp ← if boolLit then mkBlasterFalseEqNotTrueEq else mkBlasterTrueEqNotFalseEq
-     let proof ← mkExpr (mkApp2 proofOp op2 h)
+     let proof ← mkApp2Expr proofOp op2 h
      return (r, proof)
   else return none
 
@@ -181,7 +182,7 @@ def notBoolEq? (ne : Expr) (h : Expr) : TranslateEnvT (Option (Expr × Expr)) :=
     Note: flag isPropBody is used only for forall case
     TODO: UPDATE SPEC
 -/
-@[inline] partial def addHypotheses
+partial def addHypotheses
   (e : Expr) (h : Expr) (isPropBody := true) : TranslateEnvT Bool := do
   if (← isPropEnv e) && isPropBody then
     updateHypMap e h
@@ -200,11 +201,10 @@ def notBoolEq? (ne : Expr) (h : Expr) : TranslateEnvT (Option (Expr × Expr)) :=
     addEqRewriteInMap (a : Expr) (b : Expr) : TranslateEnvT Unit := do
       match a, b with
       | Expr.fvar _, Expr.fvar _ => pure ()
-      | rhs@(Expr.lit _), lhs
-      | lhs, rhs@(Expr.lit _)
-      | lhs@(Expr.fvar _), rhs
-      | rhs, lhs@(Expr.fvar _) =>
-           updateEqualityMap lhs rhs
+      | Expr.lit _, _ => updateEqualityMap b a
+      | _, Expr.lit _ => updateEqualityMap a b
+      | Expr.fvar _, _ => updateEqualityMap a b
+      | _, Expr.fvar _ => updateEqualityMap b a
       | _, _ =>
          if (← isCtorExpr a.getAppFn) then updateEqualityMap b a
          else if (← isCtorExpr b.getAppFn) then updateEqualityMap a b
@@ -224,8 +224,8 @@ def notBoolEq? (ne : Expr) (h : Expr) : TranslateEnvT (Option (Expr × Expr)) :=
       | [] => return ()
       | (e, fv) :: xs =>
         if let some (a, b) := e.and? then
-            let proof1 := mkApp3 (← mkAndLeft) a b fv
-            let proof2 := mkApp3 (← mkAndRight) a b fv
+            let proof1 ← mkApp3Expr (← mkAndLeft) a b fv
+            let proof2 ← mkApp3Expr (← mkAndRight) a b fv
             updateHypMap a proof1
             updateHypMap b proof2
             visit ((a, proof1) :: (b, proof2) :: xs)
@@ -307,8 +307,8 @@ def inHypMap (e : Expr) (h : HypothesisMap) : TranslateEnvT (Option Expr) := do
      let some (Expr.const ``Nat _, _inst, op1, op2) := lt? e | return none
      match isNatValue? op1 with
      | some 0 =>
-          if let some p := h.get? (mkApp (← mkPropNotOp) (← mkNatEqExpr op1 op2)) then
-            return mkApp2 (← mkNat_zero_lt_of_not_zero_eq) op2 p
+          if let some p := h.get? (← mkAppExpr (← mkPropNotOp) (← mkNatEqExpr op1 op2))
+          then mkApp2Expr (← mkNat_zero_lt_of_not_zero_eq) op2 p
           else return none
      | _ => return none
 
@@ -344,28 +344,28 @@ def inHypMap (e : Expr) (h : HypothesisMap) : TranslateEnvT (Option Expr) := do
     let some (sort, op1, op2) := eq? ne | return none
     match sort with
     | Expr.const ``Nat _ =>
-        if let some p := h.get? (← mkNatLtExpr op1 op2) then
-           return mkApp3 (← mkNat_not_eq_of_lt_left) op1 op2 p
-        else if let some p := h.get? (← mkNatLtExpr op2 op1) then
-           return mkApp3 (← mkNat_not_eq_of_lt_right) op1 op2 p
+        if let some p := h.get? (← mkNatLtExpr op1 op2)
+        then mkApp3Expr (← mkNat_not_eq_of_lt_left) op1 op2 p
+        else if let some p := h.get? (← mkNatLtExpr op2 op1)
+        then mkApp3Expr (← mkNat_not_eq_of_lt_right) op1 op2 p
         else match isNatValue? op1 with
              | some 0 =>
                 if let some p := h.get? (← mkNatLtExpr op1 op2)
-                then return mkApp2 (← mkNat_not_zero_eq_of_zero_lt) op2 p
+                then mkApp2Expr (← mkNat_not_zero_eq_of_zero_lt) op2 p
                 else return none
              | _ => return none
 
     | Expr.const ``Int _ =>
-        if let some p := h.get? (← mkIntLtExpr op1 op2) then
-           return mkApp3 (← mkInt_not_eq_of_lt_left) op1 op2 p
-        else if let some p := h.get? (← mkIntLtExpr op2 op1) then
-           return mkApp3 (← mkInt_not_eq_of_lt_right) op1 op2 p
+        if let some p := h.get? (← mkIntLtExpr op1 op2)
+        then mkApp3Expr (← mkInt_not_eq_of_lt_left) op1 op2 p
+        else if let some p := h.get? (← mkIntLtExpr op2 op1)
+        then mkApp3Expr (← mkInt_not_eq_of_lt_right) op1 op2 p
         else match isIntValue? op1 with
              | some 0 =>
-                if let some p := h.get? (← mkIntLtExpr op2 op1) then
-                  return mkApp2 (← mkInt_not_zero_eq_of_lt_zero) op2 p
-                else if let some p := h.get? (← mkIntLtExpr op1 op2) then
-                  return mkApp2 (← mkInt_not_zero_eq_of_zero_lt) op2 p
+                if let some p := h.get? (← mkIntLtExpr op2 op1)
+                then mkApp2Expr (← mkInt_not_zero_eq_of_lt_zero) op2 p
+                else if let some p := h.get? (← mkIntLtExpr op1 op2)
+                then mkApp2Expr (← mkInt_not_zero_eq_of_zero_lt) op2 p
                 else return none
              | _ => return none
     | _ => return none
@@ -400,20 +400,20 @@ def inHypMap (e : Expr) (h : HypothesisMap) : TranslateEnvT (Option Expr) := do
           let (op1', op2') ← reorderEq #[op1, op2]
           if let some p := h.get? (← mkNatEqExpr op1' op2') then
             if exprEq op1 op1'
-            then return mkApp3 (← mkNat_not_lt_left_of_eq) op1 op2 p
-            else return mkApp3 (← mkNat_not_lt_right_of_eq) op2 op1 p
-          else if let some p := h.get? (← mkNatLtExpr op2 op1) then
-            return mkApp3 (← mkNat_not_lt_of_lt) op2 op1 p
+            then mkApp3Expr (← mkNat_not_lt_left_of_eq) op1 op2 p
+            else mkApp3Expr (← mkNat_not_lt_right_of_eq) op2 op1 p
+          else if let some p := h.get? (← mkNatLtExpr op2 op1)
+          then mkApp3Expr (← mkNat_not_lt_of_lt) op2 op1 p
           else return none
 
      | Expr.const ``Int _ =>
           let (op1', op2') ← reorderEq #[op1, op2]
           if let some p := h.get? (← mkIntEqExpr op1' op2') then
             if exprEq op1 op1'
-            then return mkApp3 (← mkInt_not_lt_left_of_eq) op1 op2 p
-            else return mkApp3 (← mkInt_not_lt_right_of_eq) op2 op1 p
-          else if let some p := h.get? (← mkIntLtExpr op2 op1) then
-            return mkApp3 (← mkInt_not_lt_of_lt) op2 op1 p
+            then mkApp3Expr (← mkInt_not_lt_left_of_eq) op1 op2 p
+            else mkApp3Expr (← mkInt_not_lt_right_of_eq) op2 op1 p
+          else if let some p := h.get? (← mkIntLtExpr op2 op1)
+          then mkApp3Expr (← mkInt_not_lt_of_lt) op2 op1 p
           else return none
      | _ => return none
 

@@ -10,13 +10,12 @@ namespace Blaster.Optimize
 
 @[always_inline, inline]
 def getMatchAlts (args : Array Expr) (mInfo : MatchInfo) : TranslateEnvT (Array Expr) := do
- let i_args := args.take mInfo.getFirstDiscrPos
- let genApp := mkAppN mInfo.instApp i_args
+ let genApp ← mkAppRangeExpr mInfo.instApp 0 mInfo.getFirstDiscrPos args
  match (← get).optEnv.memCache.matchAltsCache.get? genApp with
  | some alts => return alts
  | none =>
-    let auxApp := betaLambda mInfo.instApp (args.take mInfo.getFirstAltPos)
-    let alts := getLambdaBoundedBinderTypes auxApp mInfo.numAlts
+    let auxApp ← betaLambdaSharedRange mInfo.instApp 0 mInfo.getFirstAltPos args
+    let alts ← getLambdaBoundedBinderTypes auxApp mInfo.numAlts
     -- update cache
     updateMatchAltsCache genApp alts
     return alts
@@ -32,7 +31,7 @@ def optimizePattern (f : Expr) (args : Array Expr) : TranslateEnvT Expr := do
   match f with
   | Expr.const ``Nat.add _ => optimizeNatAdd f args
   | Expr.const ``Int.neg _ => optimizeIntNeg f args
-  | _ => return mkAppN f args
+  | _ => mkAppNExpr f args
 
 /-- Remove all namedPattern expression in `p` and apply optimizePattern whenever necessary.
     TODO: change function to pure tail rec call using stack-based approach
@@ -59,14 +58,14 @@ partial def removeNamedPatternExpr (p : Expr) : TranslateEnvT Expr := do
       | _ => throwEnvError "removeNamedPatternExpr: const expression expected but got {reprStr f}"
  | _ => throwEnvError "removeNamedPatternExpr: unexpected pattern expression: {reprStr p}"
 
-/-- Assign `fv` to `v` in the local context and execute k s.t.,
+/-- Assign `fv` to `v` in the local context s.t.,
      - When fv has a lambda free variable declaration (i.e., LocalDecl.cdecl)
          - replace it with a let free variable declaration (i.e., LocalDecl.ldecl with value set to `v`)
      - When fv is a let free variable declaration only replace the let bind value with `v`
 -/
-def withModifyFVarValue (fv : FVarId) (v : Expr) (k : TranslateEnvT α) : TranslateEnvT α := do
- let lctx := (← getLCtx).modifyLocalDecl fv declModifier
- withLCtx' lctx k
+def modifyFVarValue (fv : FVarId) (v : Expr) : TranslateEnvT Unit :=
+  modifyOptEnv fun ⟨o1, o2, o3, o4, o5, o6, o7, o8, o9, o10, o11, o12, o13, ⟨ctx, localInsts⟩, o14, o15⟩ =>
+               ⟨o1, o2, o3, o4, o5, o6, o7, o8, o9, o10, o11, o12, o13, ⟨ctx.modifyLocalDecl fv declModifier, localInsts⟩, o14, o15⟩
 
  where
    declModifier (d : LocalDecl) : LocalDecl :=
@@ -125,8 +124,8 @@ private partial def mkCstLet
       -- case: e = N + (namedPattern t n pe h) ∧ Type(N) = Nat
       mkCstLet pe t
         fun t' => do
-          withModifyFVarValue fv (← removeNamedPatternExpr pe) $ do
-            k (← mkLetFVars #[np] t')
+          modifyFVarValue fv (← removeNamedPatternExpr pe)
+          k (← mkLetFVarsExpr #[np] t')
 
    | Expr.app (Expr.const ``Int.ofNat _) pe
    | Expr.app (Expr.const ``Int.neg _) pe =>
@@ -168,61 +167,61 @@ private partial def mkLet
   match p with
   | Expr.fvar fv =>
       -- case: p = v
-      withModifyFVarValue fv e $ do
-        k (← mkLetFVars #[p] t)
+      modifyFVarValue fv e
+      k (← mkLetFVarsExpr #[p] t)
 
   | Expr.app (Expr.app (Expr.app (Expr.app (Expr.const ``namedPattern _) _s) np@(Expr.fvar fv)) pe) _h =>
       -- case: p := namedPattern s n pe h
       mkLet np pe t
-       fun t' =>
-         withModifyFVarValue fv e $ do
-           k (← mkLetFVars #[np] t')
+       fun t' => do
+         modifyFVarValue fv e
+         k (← mkLetFVarsExpr #[np] t')
 
   | Expr.app (Expr.app (Expr.const ``Nat.add _) n@(Expr.lit (Literal.natVal _))) a =>
-      let v := mkApp2 (← mkNatSubOp) e n
+      let v ← mkApp2Expr (← mkNatSubOp) e n
       match a with
       | Expr.fvar fv =>
           -- case: p = N + n ∧ Type(N) = Nat
-          withModifyFVarValue fv v $ do
-           k (← mkLetFVars #[a] t)
+          modifyFVarValue fv v
+          k (← mkLetFVarsExpr #[a] t)
 
       | Expr.app (Expr.app (Expr.app (Expr.app (Expr.const ``namedPattern _) _s) np@(Expr.fvar fv)) pe) _h =>
           mkLet np pe t
-            fun t' =>
-              withModifyFVarValue fv v $ do
-                k (← mkLetFVars #[np] t')
+            fun t' => do
+              modifyFVarValue fv v
+              k (← mkLetFVarsExpr #[np] t')
 
       | _ => throwEnvError "mkLet: unexpected pattern expression: {reprStr p}"
 
   | Expr.app (Expr.const ``Int.ofNat _) a =>
-       let v := mkApp (← mkIntToNatOp) e
+       let v ← mkAppExpr (← mkIntToNatOp) e
        match a with
        | Expr.fvar fv =>
             -- case: p = Int.ofNat n
-            withModifyFVarValue fv v $ do
-              k (← mkLetFVars #[a] t)
+            modifyFVarValue fv v
+            k (← mkLetFVarsExpr #[a] t)
 
        | Expr.app (Expr.app (Expr.app (Expr.app (Expr.const ``namedPattern _) _t) np@(Expr.fvar fv)) pe) _h =>
             -- case: p = Int.ofNat (namedPattern s n pe t)
             mkLet np pe t
-              fun t' =>
-                withModifyFVarValue fv v $ do
-                  k (← mkLetFVars #[np] t')
+              fun t' => do
+                modifyFVarValue fv v
+                k (← mkLetFVarsExpr #[np] t')
 
        | Expr.app (Expr.app (Expr.const ``Nat.add _) n@(Expr.lit (Literal.natVal _))) b =>
-           let bv := mkApp2 (← mkNatSubOp) (mkApp (← mkIntToNatOp) e) n
+           let bv ← mkApp2Expr (← mkNatSubOp) (← mkAppExpr (← mkIntToNatOp) e) n
            match b with
            | Expr.fvar fv =>
                -- case: p = Int.ofNat (N + n)
-               withModifyFVarValue fv bv $ do
-               k (← mkLetFVars #[b] t)
+               modifyFVarValue fv bv
+               k (← mkLetFVarsExpr #[b] t)
 
            | Expr.app (Expr.app (Expr.app (Expr.app (Expr.const ``namedPattern _) _s) np@(Expr.fvar fv)) pe) _h =>
                -- case: p = Int.ofNat (N + namedPattern s n pe h)
                 mkLet np pe t
-                  fun t' =>
-                    withModifyFVarValue fv bv $ do
-                      k (← mkLetFVars #[np] t')
+                  fun t' => do
+                    modifyFVarValue fv bv
+                    k (← mkLetFVarsExpr #[np] t')
 
            | _ => throwEnvError "mkLet: unexpected pattern expression: {reprStr p}"
 
@@ -231,19 +230,19 @@ private partial def mkLet
   | Expr.app (Expr.const ``Int.neg _)
       (Expr.app (Expr.const ``Int.ofNat _)
         (Expr.app (Expr.app (Expr.const ``Nat.add _) n@(Expr.lit (Literal.natVal _))) a)) =>
-      let v := mkApp2 (← mkNatSubOp) (mkApp (← mkIntToNatOp) (mkApp (← mkIntNegOp) e)) n
+      let v ← mkApp2Expr (← mkNatSubOp) (← mkAppExpr (← mkIntToNatOp) (← mkAppExpr (← mkIntNegOp) e)) n
       match a with
       | Expr.fvar fv =>
            -- case: p = Int.neg (Int.ofNat (N + n))
-           withModifyFVarValue fv v $ do
-             k (← mkLetFVars #[a] t)
+           modifyFVarValue fv v
+           k (← mkLetFVarsExpr #[a] t)
 
       | Expr.app (Expr.app (Expr.app (Expr.app (Expr.const ``namedPattern _) _s) np@(Expr.fvar fv)) pe) _h =>
            -- case: p = Int.neg (Int.ofNat (N + namedPattern s n pe h))
            mkLet np pe t
-             fun t' =>
-               withModifyFVarValue fv v $ do
-                 k (← mkLetFVars #[np] t')
+             fun t' => do
+               modifyFVarValue fv v
+               k (← mkLetFVarsExpr #[np] t')
 
       | _ => throwEnvError "mkLet: unexpected pattern expression: {reprStr p}"
 
@@ -272,28 +271,28 @@ private partial def mkLet
 private def mkCond (e : Expr) (p : Expr) (eType : Expr) (andTerms : Array Expr) : TranslateEnvT (Array Expr) := do
   if !(p.isFVar || (isNatType eType) || (isIntType eType)) || (isCstLiteral p) then
     -- case: (p ≠ v ∧ Type(eᵢ) ∉ {Nat, Int}) ∨ isIntNatStrCst(p)
-    return andTerms.push (mkApp3 (← mkEqOp) eType p e)
+    return andTerms.push (← mkApp3Expr (← mkEqOp) eType p e)
   match p with
   | Expr.fvar _ => return andTerms -- case: p = v
 
   | Expr.app (Expr.app (Expr.const ``Nat.add _) n@(Expr.lit (Literal.natVal _))) (Expr.fvar _fv) =>
      -- case: p = N + n ∧ Type(N) = Nat
-     return andTerms.push (mkApp (← mkPropNotOp) (mkApp2 (← mkNatLtOp) e n))
+     return andTerms.push (← mkAppExpr (← mkPropNotOp) (← mkApp2Expr (← mkNatLtOp) e n))
 
   | Expr.app (Expr.const ``Int.ofNat _) (Expr.fvar _fv) =>
       -- case: p = Int.ofNat n
-      return andTerms.push (mkApp (← mkPropNotOp) (mkApp2 (← mkIntLtOp) e (← mkIntLitExpr (Int.ofNat 0))))
+      return andTerms.push (← mkAppExpr (← mkPropNotOp) (← mkApp2Expr (← mkIntLtOp) e (← mkIntLitExpr (Int.ofNat 0))))
 
   | Expr.app (Expr.const ``Int.ofNat _)
      (Expr.app (Expr.app (Expr.const ``Nat.add _) n@(Expr.lit (Literal.natVal _))) (Expr.fvar _fv)) =>
       -- case: p = Int.ofNat (N + n)
-      return andTerms.push (mkApp (← mkPropNotOp) (mkApp2 (← mkIntLtOp) e (mkApp (← mkIntOfNat) n)))
+      return andTerms.push (← mkAppExpr (← mkPropNotOp) (← mkApp2Expr (← mkIntLtOp) e (← mkAppExpr (← mkIntOfNat) n)))
 
   | Expr.app (Expr.const ``Int.neg _)
     (Expr.app (Expr.const ``Int.ofNat _)
     (Expr.app (Expr.app (Expr.const ``Nat.add _) (Expr.lit (Literal.natVal n))) (Expr.fvar _fv))) =>
       -- case: p = Int.neg (Int.ofNat (N + n))
-      return andTerms.push (mkApp (← mkPropNotOp) (mkApp2 (← mkIntLtOp) (← mkNatNegExpr n) e))
+      return andTerms.push (← mkAppExpr (← mkPropNotOp) (← mkApp2Expr (← mkIntLtOp) (← mkNatNegExpr n) e))
 
   | _ => throwEnvError "mkCond: unexpected pattern: {reprStr p}"
 
@@ -346,7 +345,7 @@ def normMatchExprAux?
   (matchType : Expr) (acc : Option Expr) : TranslateEnvT (Option Expr) := do
   let plhs ← removeNamedPatterns lhs
   if !(← isItePattern plhs) then return none
-  let rhs := betaLambda rhs params
+  let rhs ← betaLambdaShared rhs params
   if idx == 0 then return some (← mkRhs discrs lhs rhs (lastPattern := true)) -- last pattern
   let some elseExpr := acc | return acc
   mkIte discrs lhs plhs rhs elseExpr
@@ -372,9 +371,9 @@ def normMatchExprAux?
    replaceDiscrInLastRhs (lastPattern : Bool) (discr : Expr) (pattern : Expr) (rhs : Expr) : TranslateEnvT Expr := do
      if lastPattern then
        let pattern' ← removeNamedPatternExpr pattern
-       if ← isCtorExpr discr.getAppFn'
+       if (← isCtorExpr discr.getAppFn') || pattern'.isFVar
        then return rhs
-       else return rhs.replace (λ a => if a == discr then some pattern' else none)
+       else replaceShared rhs (λ a => do if exprEq a discr then return pattern' else return none)
      else return rhs
 
    mkRhs (discrs : Array Expr) (lhs : Array Expr) (rhs : Expr) (lastPattern := false) : TranslateEnvT Expr := do
@@ -390,7 +389,7 @@ def normMatchExprAux?
 
    mkIte (discrs : Array Expr) (lhs : Array Expr)
          (plhs: Array Expr) (rhs : Expr) (elseExpr : Expr) : TranslateEnvT (Option Expr) := do
-     let discrsType := getLambdaBinderTypes matchType
+     let discrsType ← getLambdaBinderTypes matchType
      let thenExpr ← mkRhs discrs lhs rhs
      let mut andTerms := (#[] : Array Expr)
      for h : i in [:plhs.size] do
@@ -401,12 +400,12 @@ def normMatchExprAux?
      let andOp ← mkPropAndOp
      for i in [1:nbCond] do
        let idx := nbCond - i - 1
-       condTerm := mkApp2 andOp andTerms[idx]! condTerm
+       condTerm ← mkApp2Expr andOp andTerms[idx]! condTerm
      let hName ← Term.mkFreshBinderName
-     let lam1 := mkLambda hName BinderInfo.default condTerm thenExpr
-     let notCond := mkApp (← mkPropNotOp) condTerm
-     let lam2 := mkLambda hName BinderInfo.default notCond elseExpr
-     return (mkApp4 (← mkBlasterDIteOp) (getLambdaBody matchType) condTerm lam1 lam2)
+     let lam1 ← mkLambdaExpr hName BinderInfo.default condTerm thenExpr
+     let notCond ← mkAppExpr (← mkPropNotOp) condTerm
+     let lam2 ← mkLambdaExpr hName BinderInfo.default notCond elseExpr
+     mkApp4Expr (← mkBlasterDIteOp) (getLambdaBody matchType) condTerm lam1 lam2
 
 
 /-- A generic match expression rewriter that given a `MatchInfo` instance representing a match application,

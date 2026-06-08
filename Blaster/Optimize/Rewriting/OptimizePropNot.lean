@@ -25,9 +25,9 @@ def notEqSimp? (ne : Expr) : TranslateEnvT (Option (Expr × Expr × Bool)) := do
   | some (eq_sort, op1, op2) =>
      match op1 with
      | Expr.const ``false _ =>
-         return (mkApp3 ne.getAppFn eq_sort (← mkBoolTrue) op2, op2, false)
+         return (← mkApp3Expr ne.getAppFn eq_sort (← mkBoolTrue) op2, op2, false)
      | Expr.const ``true _ =>
-         return (mkApp3 ne.getAppFn eq_sort (← mkBoolFalse) op2, op2, true)
+         return (← mkApp3Expr ne.getAppFn eq_sort (← mkBoolFalse) op2, op2, true)
      | _ => return none
   | none => return none
 
@@ -64,7 +64,7 @@ def optimizeNot (f : Expr) (args : Array Expr) (cacheResult := true) : Translate
  if let some op := propNot? e then return op
  if let some (r, _) ← notEqSimp? e then return r
  if let some r ← notLTNumNorm? e cacheResult then return r
- return (mkApp f e)
+ mkAppExpr f e
 
 
 /-- Given `ne` the operand for `Not` apply the following normalization rules:
@@ -88,7 +88,7 @@ def notLogicalSimp? (ne : Expr) : TranslateEnvT (Option Expr) := do
      match propNot? ne1, propNot? ne2 with
      | some e1, some e2 =>
            setRestart
-           return mkApp2 op e1 e2
+           mkApp2Expr op e1 e2
      | _, _ => return none
 
 /-- Call `optimizeNot f args` and apply the following simplification/normalization rules on `Not` :

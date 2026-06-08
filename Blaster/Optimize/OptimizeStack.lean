@@ -16,21 +16,11 @@ structure MatchStackContext where
   oldEqualityMap : Option EqualityMap -- old equality map
   oldCache : Option RewriteCacheMap -- old local rewriting cache
 
-structure LocalDeclStackContext where
-  newCtx : LocalDeclContext -- new local decl context
-  oldCtx : LocalDeclContext -- old local decl context
-
 instance : Repr HypsStackContext where
   reprPrec _ _ := "<HypsStackContext>"
 
 instance : Repr MatchStackContext where
   reprPrec _ _ := "<MatchStackContext>"
-
-instance : Repr LocalDeclContext where
-  reprPrec _ _ := "<LocalDeclContext>"
-
-instance : Repr LocalContext where
-  reprPrec _ _ := "<LocalContext>"
 
 instance : Repr (Option MVarIdDecls) where
   reprPrec _ _ := "<MVarIdDecls>"
@@ -44,7 +34,7 @@ inductive OptimizeStack where
  | RecFunDefStorage (args : Array Expr) (instApp : Expr)
                     (subsInts : Expr) (params : ImplicitParameters) (optBody : Expr)
  | ForallWaitForType (n : Name) (bi : BinderInfo) (body : Expr)
- | ForallWaitForBody (x : Expr) (t : Expr) (hctx : Option HypsStackContext) (lctx : LocalDeclContext) (isProp : Bool)
+ | ForallWaitForBody (x : Expr) (t : Expr) (hctx : Option HypsStackContext) (isProp : Bool)
  | AppWaitForConst (args : Array Expr)
  | OptimizeMatchInfoWaitForInst (f : Expr) (args : Array Expr)
                                 (startArgIdx : Nat) (pInfo : FunEnvInfo) (mInfo : MatcherRecInfo)
@@ -58,13 +48,13 @@ inductive OptimizeStack where
  | MatchChoiceOptimizeDiscrs (f : Expr) (args : Array Expr) (pInfo : FunEnvInfo)
                              (idx : Nat) (mInfo : MatchInfo)
  | LambdaWaitForType (n : Name) (bi : BinderInfo) (body : Expr) (inDite : Bool)
- | LambdaWaitForBody (x : Expr) (lctx : LocalDeclContext) (hctx : Option HypsStackContext)
+ | LambdaWaitForBody (x : Expr) (hctx : Option HypsStackContext)
  | MatchRhsLambdaWaitForType (n : Name) (bi : BinderInfo) (body : Expr)
  | MatchRhsLambdaNext (e : Expr)
- | MatchRhsLambdaWaitForBody (x : Expr) (lctx : LocalDeclContext)
+ | MatchRhsLambdaWaitForBody (x : Expr)
  | MatchLhsSkipForallType (e : Expr)
- | MatchLhsForallWaitForBody (e : Expr) (lctx : LocalDeclContext)
- | MatchAltWaitForExpr (params : Array Expr) (lctx : LocalDeclContext) (mctx : MatchStackContext)
+ | MatchLhsForallWaitForBody (e : Expr)
+ | MatchAltWaitForExpr (params : Array Expr) (mctx : MatchStackContext)
  | LetWaitForValue (body : Expr)
  | MDataRecCallWaitForExpr (data : MData)
  | ProjWaitForExpr (n : Name) (idx : Nat)
@@ -78,7 +68,7 @@ def mkHypStackContext
   (oldCache : RewriteCacheMap) : TranslateEnvT (Option HypsStackContext) := do
   if hypMapUpdated then
     modifyOptEnv fun ⟨o1, o2, _, o4, o5, o6, o7, o8, o9, o10, o11, o12, o13, o14, o15⟩ =>
-                     ⟨o1, o2, Std.HashMap.emptyWithCapacity 1024, o4, o5, o6, o7, o8, o9, o10, o11, o12, o13, o14, o15⟩
+                     ⟨o1, o2, Std.HashMap.emptyWithCapacity, o4, o5, o6, o7, o8, o9, o10, o11, o12, o13, o14, o15⟩
     return some ⟨oldHCtx, oldCache⟩
   else return none
 
@@ -96,7 +86,7 @@ def mkMatchStackContext
     return ⟨oldMatchContext, oldEqualityMap, oldLocalCache⟩
   else
     modifyOptEnv fun ⟨o1, o2, _, o4, o5, o6, o7, o8, o9, o10, o11, o12, o13, o14, o15⟩ =>
-                     ⟨o1, o2, Std.HashMap.emptyWithCapacity 1024, o4, o5, o6, o7, o8, o9, o10, o11, o12, o13, o14, o15⟩
+                     ⟨o1, o2, Std.HashMap.emptyWithCapacity, o4, o5, o6, o7, o8, o9, o10, o11, o12, o13, o14, o15⟩
     return ⟨oldMatchContext, oldEqualityMap, oldLocalCache⟩
 
 @[always_inline, inline]
@@ -107,12 +97,6 @@ def resetMatchContext (h : MatchStackContext) : TranslateEnvT Unit :=
       let equalityMap := h.oldEqualityMap.getD equalityMap
       let matchInContext := h.oldMatchCtx.getD matchInContext
       ⟨o1, o2, localCache, o4, o5, o6, o7, o8, ⟨hypothesisMap, equalityMap⟩, matchInContext, o11, o12, o13, o14, o15⟩
-
-@[always_inline, inline]
-def mkLocalDeclStackContext (newCtx : LocalDeclContext) : TranslateEnvT LocalDeclContext := do
-  let oldCtx := (← get).optEnv.ctx
-  updateLocalContext newCtx
-  return oldCtx
 
 @[always_inline, inline]
 def resetLocalDeclContext (oldCtx : LocalDeclContext) : TranslateEnvT Unit :=
@@ -147,6 +131,7 @@ def stackContinuity (stack : List OptimizeStack) (optExpr : Expr) (skipCache := 
   | .InitOptimizeReturn e isGlobal mvarDecls :: xs =>
        let optExpr ← isInEqualityMap optExpr
        if !skipCache && !e.hasMVar then updateOptimizeEnvCache e optExpr isGlobal
+       -- else if !skipCache then updateOptimizeEnvCache optExpr optExpr isGlobal
        restoreMVarDecls mvarDecls
        match xs with
        | [] => return Sum.inr optExpr
@@ -160,34 +145,31 @@ def stackContinuity (stack : List OptimizeStack) (optExpr : Expr) (skipCache := 
   | .ForallWaitForType n bi body :: xs =>
        -- optExpr corresponds to optimized forall binder type
        -- check forall reduction to avoid optimizing body
-       let isProp ← withLocalContext $ isPropEnv (mkForall n bi optExpr body)
+       let isProp ← isPropEnv (← mkForallExpr n bi optExpr body)
        if let some r ← forallReduction? optExpr body isProp then
          match r with
          | Expr.const ``True _ => stackContinuity xs r
          | _ => return Sum.inl ( .InitOptimizeExpr r :: xs)
        else
          -- continuity with optimizing forall body
-         withLocalContext $ do
-           withLocalDecl' n bi optExpr fun x => do
-             let body' := instantiate1' body x
-             let ⟨_, ⟨_, _, localRewriteCache, _, _, _, _, _, hypothesisContext, _, _, _, _, _, _⟩⟩ ← get
-             let hypUpdated ← addHypotheses optExpr x (isPropBody := isProp)
-             let hctx ← mkHypStackContext hypUpdated hypothesisContext localRewriteCache
-             let lctx ← mkLocalDeclStackContext (← mkLocalContext)
-             return Sum.inl ( .InitOptimizeExpr body' :: .ForallWaitForBody x optExpr hctx lctx isProp :: xs)
+          withLocalDecl' n bi optExpr fun x => do
+            let body' ← instantiateShared1 body x
+            let ⟨_, ⟨_, _, localRewriteCache, _, _, _, _, _, hypothesisContext, _, _, _, _, _, _⟩⟩ ← get
+            let hypUpdated ← addHypotheses optExpr x (isPropBody := isProp)
+            let hctx ← mkHypStackContext hypUpdated hypothesisContext localRewriteCache
+            return Sum.inl ( .InitOptimizeExpr body' :: .ForallWaitForBody x optExpr hctx isProp :: xs)
 
-  | .ForallWaitForBody x t hctx lctx isProp :: xs =>
+  | .ForallWaitForBody x t hctx isProp :: xs =>
        -- optExpr corresponds to optimized forall body
        -- continiuity with applying forall normalization rules
        let ⟨_, ⟨_, _, _, _, _, _, _, _, ⟨hypothesisMap, _⟩, _, _, _, _, _, _⟩⟩ ← get
        resetHypContext hctx
-       let e ← withLocalContext $ do optimizeForall x t hypothesisMap optExpr isProp
-       resetLocalDeclContext lctx
+       let e ← optimizeForall x t hypothesisMap optExpr isProp
        if ← isRestart then
          resetRestart
          return Sum.inl (.InitOptimizeExpr e :: xs)
        else -- continuity with optimizing next expression
-         stackContinuity xs (← mkExpr e)
+         stackContinuity xs e
 
   | .AppWaitForConst args :: xs =>
        -- optExpr corresponds to optimized fun app
@@ -196,7 +178,7 @@ def stackContinuity (stack : List OptimizeStack) (optExpr : Expr) (skipCache := 
        -- check if optExpr is a lambda
        if optExpr.isLambda then
          -- perform beta reduction and apply optimization
-         let betaRes ← withLocalContext $ do betaLambdaEnv optExpr args
+         let betaRes ← betaLambdaEnv optExpr (← resolveMVarsArgs #[] args)
          return Sum.inl (.InitOptimizeExpr betaRes.betaReduced betaRes.prevMVarIdDecls :: xs)
        else
          let (rf, extraArgs) := getAppFnWithArgs optExpr
@@ -205,7 +187,7 @@ def stackContinuity (stack : List OptimizeStack) (optExpr : Expr) (skipCache := 
          if (← isNotFun rf <&&> pure !is_match) then
             return Sum.inl (.InitNonFunOptimizeArgs rf args extraArgs.size args.size :: xs)
          else
-           let pInfo ← withLocalContext $ do getFunEnvInfo rf
+           let pInfo ← getFunEnvInfo rf
            -- apply optimization on match generic instance (if necessary)
            match (← hasUnOptMatchInfo? rf) with
            | none =>
@@ -269,68 +251,58 @@ def stackContinuity (stack : List OptimizeStack) (optExpr : Expr) (skipCache := 
 
   | .LambdaWaitForType n bi body inDite :: xs =>
        -- optExpr corresponds to optimized lambda type
-       withLocalContext $ do
-         withLocalDecl' n bi optExpr fun x => do
-           let bodyOpt := .InitOptimizeExpr (instantiate1' body x)
-           let lctx ← mkLocalDeclStackContext (← mkLocalContext)
-           if inDite then
-             let ⟨_, ⟨_, _, localRewriteCache, _, _, _, _, _, hypothesisContext, _, _, _, _, _, _⟩⟩ ← get
-             let hypsUpdated ← addHypotheses optExpr x
-             let hypsCtx ← mkHypStackContext hypsUpdated hypothesisContext localRewriteCache
-             return Sum.inl (bodyOpt :: .LambdaWaitForBody x lctx hypsCtx :: xs)
-           else return Sum.inl (bodyOpt :: .LambdaWaitForBody x lctx none :: xs)
+       withLocalDecl' n bi optExpr fun x => do
+         let bodyOpt := .InitOptimizeExpr (← instantiateShared1 body x)
+         if inDite then
+           let ⟨_, ⟨_, _, localRewriteCache, _, _, _, _, _, hypothesisContext, _, _, _, _, _, _⟩⟩ ← get
+           let hypsUpdated ← addHypotheses optExpr x
+           let hypsCtx ← mkHypStackContext hypsUpdated hypothesisContext localRewriteCache
+           return Sum.inl (bodyOpt :: .LambdaWaitForBody x hypsCtx :: xs)
+         else return Sum.inl (bodyOpt :: .LambdaWaitForBody x none :: xs)
 
-  | .LambdaWaitForBody x lctx hctx :: xs =>
+  | .LambdaWaitForBody x hctx :: xs =>
        -- optExpr corresponds to optimized lambda body
        -- continuity with optimizing next expression
        resetHypContext hctx
-       let e ← withLocalContext $ do mkLambdaExpr x optExpr
-       resetLocalDeclContext lctx
+       let e ← mkLambdaFVarExpr x optExpr
        stackContinuity xs e
 
   | .MatchRhsLambdaWaitForType n bi body :: xs =>
         -- optExpr corresponds to optimized lambda type
         -- continuity with optimizing body
-        withLocalContext $ do
-          withLocalDecl' n bi optExpr fun x => do
-            let bodyOpt := .MatchRhsLambdaNext (instantiate1' body x)
-            let lctx ← mkLocalDeclStackContext (← mkLocalContext)
-            return Sum.inl (bodyOpt :: .MatchRhsLambdaWaitForBody x lctx :: xs)
+        withLocalDecl' n bi optExpr fun x => do
+          let bodyOpt := .MatchRhsLambdaNext (← instantiateShared1 body x)
+          return Sum.inl (bodyOpt :: .MatchRhsLambdaWaitForBody x :: xs)
 
-  | .MatchRhsLambdaWaitForBody x lctx :: xs =>
+  | .MatchRhsLambdaWaitForBody x :: xs =>
         -- optExpr corresponds to optimized lambda body
         -- continuity with optimizing next expression
-        -- NOTE: We can't catch optimize result here as match
-        -- rhs has not been optimized yet.
-        let e ← withLocalContext $ do mkLambdaFVar x optExpr
-        resetLocalDeclContext lctx
+        let e ← mkLambdaFVarExpr x optExpr
         stackContinuity xs e
 
-  | .MatchAltWaitForExpr params lctx mctx :: xs =>
+  | .MatchAltWaitForExpr params mctx :: xs =>
        -- optExpr corresponds to the optimized match rhs
        -- continuity with optimizing next expression
-       let e ← withLocalContext $ do mkExpr (← mkLambdaFVars' params optExpr)
+       let e ← mkLambdaFVarsExpr params optExpr
        resetMatchContext mctx
-       resetLocalDeclContext lctx
        stackContinuity xs e
 
-  | .MatchLhsForallWaitForBody x lctx :: xs =>
+  | .MatchLhsForallWaitForBody x :: xs =>
        -- optExpr corresponds to the optimized lhs forall body
        -- continuity with optimizing next expression
-       let e ← withLocalContext $ do mkForallExpr x optExpr
-       resetLocalDeclContext lctx
+       let e ← mkForallFVarExpr x optExpr
        stackContinuity xs e
 
   | .LetWaitForValue body :: xs =>
        -- optExpr corresponds to the optimized let value
        -- continuity with optimizing body
-       return Sum.inl (.InitOptimizeExpr (body.instantiate1 optExpr) :: xs)
+       return Sum.inl (.InitOptimizeExpr (← instantiateShared1 body optExpr) :: xs)
 
   | .MDataRecCallWaitForExpr d :: xs =>
        -- optExpr corresponds to the annotated rec call that is optimized when `normalizeFunCall` is set to false
        -- continuity with optimizing next expression
        setNormalizeFunCall true
-       stackContinuity xs (← mkExpr (Expr.mdata d optExpr))
+       stackContinuity xs (← mkMDataExpr d optExpr)
 
   | .ProjWaitForExpr n idx :: xs =>
       -- optExpr corresponds to optimized projection structure
@@ -338,7 +310,7 @@ def stackContinuity (stack : List OptimizeStack) (optExpr : Expr) (skipCache := 
          return Sum.inl (.InitOptimizeExpr re :: xs)
       else
         -- continuity with optimizing next expression
-        stackContinuity xs (← mkExpr $ mkProj n idx optExpr)
+        stackContinuity xs (← mkProjExpr n idx optExpr)
 
   | _ => throwEnvError "stackContinuity: unexpected optimize stack continuity {reprStr stack} !!!"
 
@@ -356,7 +328,7 @@ def stackContinuity (stack : List OptimizeStack) (optExpr : Expr) (skipCache := 
       else if let Expr.const n l := f then
         if let some mInfo ← getMatcherRecInfo? n l then
           let cInfo ← getConstEnvInfo n
-          let matchFun ← instantiateValueLevelParams cInfo l
+          let matchFun ← hashcons (← instantiateValueLevelParams cInfo l)
           return some (mInfo, matchFun)
         else return none
       else return none
@@ -366,8 +338,9 @@ def stackContinuity (stack : List OptimizeStack) (optExpr : Expr) (skipCache := 
       let rec visit (idx : Nat) (stop : Nat) (args : Array Expr) : TranslateEnvT (Array Expr) := do
          if idx ≥ stop then return args
          else
-           match args[idx]! with
-           | e@(Expr.mvar _) => visit (idx + 1) stop (args.set! idx (← getMVarValue e))
+           let e := args[idx]!
+           match e with
+           | Expr.mvar _ => visit (idx + 1) stop (args.set! idx (← getMVarValue e))
            | _ => visit (idx + 1) stop args
       let rec visit'
           (idx : Nat) (offset : Nat) (stop : Nat)
@@ -376,7 +349,7 @@ def stackContinuity (stack : List OptimizeStack) (optExpr : Expr) (skipCache := 
          else
            let p := if idx < offset then extra_args[idx]! else args[idx - offset]!
            match p with
-           | e@(Expr.mvar _) => visit' (idx + 1) offset stop extra_args args (pargs.push (← getMVarValue e))
+           | Expr.mvar _ => visit' (idx + 1) offset stop extra_args args (pargs.push (← getMVarValue p))
            | _ => visit' (idx + 1) offset stop extra_args args (pargs.push p)
       let extra_size := extra_args.size
       if extra_size == 0 then
@@ -385,32 +358,31 @@ def stackContinuity (stack : List OptimizeStack) (optExpr : Expr) (skipCache := 
         let stop := extra_size + args.size
         visit' 0 extra_size stop extra_args args (Array.emptyWithCapacity stop)
 
+
 @[always_inline, inline]
 def mkOptimizeContinuity (e : Expr) (stack : List OptimizeStack) : TranslateEnvT OptimizeContinuity := do
   if ← isRestart then
     resetRestart
     return Sum.inl (.InitOptimizeExpr e :: stack)
-  else stackContinuity stack (← mkExpr e)
+  else stackContinuity stack e
 
 /-- Apply simplification/normalization rules on Blaster.dite' expressions.
     Assume that f = Expr.const ``Blaster.dite'.
 -/
 @[always_inline, inline]
-def optimizeIfThenElse? (f : Expr) (args : Array Expr) (stack : List OptimizeStack) :
-  TranslateEnvT OptimizeContinuity := withLocalContext $ do
+def optimizeIfThenElse? (f : Expr) (args : Array Expr) (stack : List OptimizeStack) : TranslateEnvT OptimizeContinuity := do
    mkOptimizeContinuity (← optimizeDITE f args) stack
 
 @[always_inline, inline]
 def isInOptimizeEnvCache (a : Expr) (stack : List OptimizeStack) (mvarDecls : Option MVarIdDecls) : TranslateEnvT (Sum (List OptimizeStack) OptimizeContinuity) := do
   let env ← get
-  -- NOTE: Always consider global context when `a` does not contain any FVar/MVar.
+  -- NOTE: Always consider global context when `a` does not contain any FVar/MVar
   let isGlobal := !(hasVar a) || isGlobalContext env
   let useCache := !a.hasMVar
   if useCache then
     match isInOptimizeCache? a isGlobal env with
     | some b => Sum.inr <$> stackContinuity stack b
-    | none =>
-       return Sum.inl (.InitOptimizeReturn a isGlobal mvarDecls :: stack)
+    | none => return Sum.inl (.InitOptimizeReturn a isGlobal mvarDecls :: stack)
   else return Sum.inl (.InitOptimizeReturn a isGlobal mvarDecls :: stack)
 
   where

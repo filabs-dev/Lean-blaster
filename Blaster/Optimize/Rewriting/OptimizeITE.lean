@@ -13,10 +13,10 @@ namespace Blaster.Optimize
 -/
 def toImpliesExpr (t : Expr) (c : Expr) : TranslateEnvT Expr := do
  match t with
- | Expr.lam n t b bi => return mkForall n bi t b
+ | Expr.lam n t b bi => mkForallExpr n bi t b
  | _ =>
      withLocalDecl' (← Term.mkFreshBinderName) BinderInfo.default c fun x => do
-        mkForallFVars #[x] (mkApp t x)
+        mkForallFVarsExpr #[x] (← mkAppExpr t x)
 
 /-- Given `thn` and `els` corresponding respectively to the `then` and `else` terms
     of a `Blaster.dite'` expression, perform the following normalization rules:
@@ -32,8 +32,8 @@ def toImpliesExpr (t : Expr) (c : Expr) : TranslateEnvT Expr := do
 def diteToPropExpr? (iteType: Expr) (cond : Expr) (thn : Expr) (els : Expr) : TranslateEnvT (Option Expr) := do
   if !iteType.isProp then return none
   let leftAnd ← toImpliesExpr thn cond
-  let rightAnd ← toImpliesExpr els (mkApp (← mkPropNotOp) cond)
-  return mkApp2 (← mkPropAndOp) leftAnd rightAnd
+  let rightAnd ← toImpliesExpr els (← mkAppExpr (← mkPropNotOp) cond)
+  mkApp2Expr (← mkPropAndOp) leftAnd rightAnd
 
 
 /-- Return `some (true = c')` only when `c := false = c'`.
@@ -43,7 +43,7 @@ def diteToPropExpr? (iteType: Expr) (cond : Expr) (thn : Expr) (els : Expr) : Tr
 def isITEBoolSwap? (c : Expr) : TranslateEnvT (Option Expr) := do
   match eq? c with
   | some (eq_sort, Expr.const ``false _, op2) =>
-      mkExpr (mkApp3 c.getAppFn eq_sort (← mkBoolTrue) op2)
+      mkApp3Expr c.getAppFn eq_sort (← mkBoolTrue) op2
   | _ => return none
 
 /-- Given `e`, a `Blaster.dite'` then/else expression perform the following:
@@ -70,15 +70,15 @@ def extractDependentITEExpr (e : Expr) : TranslateEnvT Expr := do
 -/
 def isITESwap? (f : Expr) (args : Array Expr) : TranslateEnvT (Option Expr) := do
  let c := args[1]!
- if let Expr.app (Expr.const ``Not _) ne := c then
-    return mkAppN f ((args.set! 1 ne).swapIfInBounds 2 3)
- if let some c' ← (isITEBoolSwap? c) then
-    return mkAppN f ((args.set! 1 c').swapIfInBounds 2 3)
- return none
+ if let Expr.app (Expr.const ``Not _) ne := c
+ then mkAppNExpr f ((args.set! 1 ne).swapIfInBounds 2 3)
+ else if let some c' ← (isITEBoolSwap? c)
+ then mkAppNExpr f ((args.set! 1 c').swapIfInBounds 2 3)
+ else return none
 
 /-- Given `c`, `t` and `e` corresponding respectively to the conditional, then and else operands for `Blaster.dite'`,
     apply the following simplification rules:
-      - sif h : c then e1 else e2 ==> e1  (if e1 =ₚₜᵣ e2)
+      - sif h : c then e1 else e2 ==> e1 (if e1 =ₚₜᵣ e2)
       - sif h : c then True else False ===> c
       - sif h : c then False else True ===> ¬ c (restart)
       - sif h : c then True else p ===> h : ¬ c → p (restart)
@@ -99,39 +99,39 @@ def iteSimp? (c : Expr) (t : Expr) (e : Expr) : TranslateEnvT (Option Expr) := d
 
  | Expr.const ``False _, Expr.const ``True _ =>
        setRestart
-       return mkApp (← mkPropNotOp) c
+       mkAppExpr (← mkPropNotOp) c
 
  | Expr.const ``True _, _ =>
         setRestart
-        toImpliesExpr e (mkApp (← mkPropNotOp) c)
+        toImpliesExpr e (← mkAppExpr (← mkPropNotOp) c)
 
  | Expr.const ``False _, _ =>
         setRestart
-        let notExpr := mkApp (← mkPropNotOp) c
+        let notExpr ← mkAppExpr (← mkPropNotOp) c
         let impExpr ← toImpliesExpr e notExpr
-        return mkApp2 (← mkPropAndOp) notExpr impExpr
+        mkApp2Expr (← mkPropAndOp) notExpr impExpr
 
  | _, Expr.const ``True _ => toImpliesExpr t c
 
  | _, Expr.const ``False _ =>
         setRestart
         let impExpr ← toImpliesExpr t c
-        return mkApp2 (← mkPropAndOp) c impExpr
+        mkApp2Expr (← mkPropAndOp) c impExpr
 
  | _, _ =>
     if exprEq c thenExpr then
       setRestart
-      return ← toImpliesExpr e (mkApp (← mkPropNotOp) c)
+      return ← toImpliesExpr e (← mkAppExpr (← mkPropNotOp) c)
     if exprEq c elseExpr then
       setRestart
       let impExpr ← toImpliesExpr t c
-      return mkApp2 (← mkPropAndOp) c impExpr
+      return ← mkApp2Expr (← mkPropAndOp) c impExpr
     if isNotExprOf elseExpr c then
        return ← toImpliesExpr t c
     if isNotExprOf thenExpr c then
         setRestart
         let impExpr ← toImpliesExpr e thenExpr
-        return mkApp2 (← mkPropAndOp) thenExpr impExpr
+        return ← mkApp2Expr (← mkPropAndOp) thenExpr impExpr
     return none
 
 /-- Given `a`, 't` and `e` the condition, then and else expressions for
@@ -157,53 +157,53 @@ def iteSimp? (c : Expr) (t : Expr) (e : Expr) : TranslateEnvT (Option Expr) := d
 def diteFactorize? (a : Expr) (t : Expr) (e : Expr) : TranslateEnvT (Option Expr) := do
   match t, e with
   | Expr.lam n1 dc1 thn bi1, Expr.lam n2 dc2 els bi2 =>
-      let some (dite_op, sort1, c1, t1, e1) := dite'? thn | return none
-      let some (_, _sort2, c2, t2, e2) := dite'? els | return none
+      let some (sort1, c1, t1, e1) := dite'? thn | return none
+      let some (_sort2, c2, t2, e2) := dite'? els | return none
       if exprEq t1 t2 then
         if exprEq e1 e2 then
           if !c1.hasLooseBVars && !c2.hasLooseBVars then
             setRestart
             let and_op ← mkPropAndOp
-            let and_e1 := mkApp2 and_op a c1
-            let and_e2 := mkApp2 and_op (mkApp (← mkPropNotOp) a) c2
-            let or_e := mkApp2 (← mkPropOrOp) and_e1 and_e2
+            let and_e1 ← mkApp2Expr and_op a c1
+            let and_e2 ← mkApp2Expr and_op (← mkAppExpr (← mkPropNotOp) a) c2
+            let or_e ← mkApp2Expr (← mkPropOrOp) and_e1 and_e2
             let hName ← Term.mkFreshBinderName
-            let lam1 := mkLambda hName BinderInfo.default or_e t1
-            let lam2 := mkLambda hName BinderInfo.default (mkApp (← mkPropNotOp) or_e) e1
-            return mkApp4 dite_op sort1 or_e lam1 lam2
+            let lam1 ← mkLambdaExpr hName BinderInfo.default or_e t1
+            let lam2 ← mkLambdaExpr hName BinderInfo.default (← mkAppExpr (← mkPropNotOp) or_e) e1
+            return ← mkApp4Expr (← mkBlasterDIteOp) sort1 or_e lam1 lam2
           else return none
       if exprEq c1 c2 then
         if exprEq t1 t2 then
           withLocalDecl' n1 bi1 dc1 fun n1' => do
             withLocalDecl' n2 bi2 dc2 fun n2' => do
-              match instantiate1' e1 n1', instantiate1' e2 n2' with
+              match ← instantiateShared1 e1 n1', ← instantiateShared1 e2 n2' with
               | Expr.lam x1 tc1 e1' bi1', Expr.lam _x2 _tc2 e2' _bi2' =>
                   setRestart
                   withLocalDecl' x1 bi1' tc1 fun x1' => do
-                    let lam1 ← mkLambdaFVar n1' (instantiate1' e1' x1')
-                    let lam2 ← mkLambdaFVar n2' (instantiate1' e2' x1')
-                    let dite ← mkLambdaFVar x1' (mkApp4 dite_op sort1 a lam1 lam2)
-                    return mkApp4 dite_op sort1 c1 t1 dite
+                    let lam1 ← mkLambdaFVarsExpr #[n1'] (← instantiateShared1 e1' x1')
+                    let lam2 ← mkLambdaFVarsExpr #[n2'] (← instantiateShared1 e2' x1')
+                    let dite ← mkLambdaFVarsExpr #[x1'] (← mkApp4Expr (← mkBlasterDIteOp) sort1 a lam1 lam2)
+                    return ← mkApp4Expr (← mkBlasterDIteOp) sort1 c1 t1 dite
               |_, _ => return none
         else if exprEq e1 e2 then
            withLocalDecl' n1 bi1 dc1 fun n1' => do
             withLocalDecl' n2 bi2 dc2 fun n2' => do
-              match instantiate1' t1 n1', instantiate1' t2 n2' with
+              match ← instantiateShared1 t1 n1', ← instantiateShared1 t2 n2' with
               | Expr.lam x1 tc1 t1' bi1', Expr.lam _x2 _tc2 t2' _bi2' =>
                   setRestart
                   withLocalDecl' x1 bi1' tc1 fun x1' => do
-                    let lam1 ← mkLambdaFVar n1' (instantiate1' t1' x1')
-                    let lam2 ← mkLambdaFVar n2' (instantiate1' t2' x1')
-                    let dite ← mkLambdaFVar x1' (mkApp4 dite_op sort1 a lam1 lam2)
-                    return mkApp4 dite_op sort1 c1 dite e1
+                    let lam1 ← mkLambdaFVarsExpr #[n1'] (← instantiateShared1 t1' x1')
+                    let lam2 ← mkLambdaFVarsExpr #[n2'] (← instantiateShared1 t2' x1')
+                    let dite ← mkLambdaFVarsExpr #[x1'] (← mkApp4Expr (← mkBlasterDIteOp) sort1 a lam1 lam2)
+                    return ← mkApp4Expr (← mkBlasterDIteOp) sort1 c1 dite e1
               |_, _ => return none
         else if exprEq t1 e2 && exprEq t2 e1 then
           setRestart
-          let eq_cond := mkApp3 (← mkEqOp) (← mkPropType) a c1
+          let eq_cond ← mkApp3Expr (← mkEqOp) (← mkPropType) a c1
           let hName ← Term.mkFreshBinderName
-          let lam1 := mkLambda hName BinderInfo.default eq_cond t1
-          let lam2 := mkLambda hName BinderInfo.default (mkApp (← mkPropNotOp) eq_cond) e1
-          return mkApp4 dite_op sort1 eq_cond lam1 lam2
+          let lam1 ← mkLambdaExpr hName BinderInfo.default eq_cond t1
+          let lam2 ← mkLambdaExpr hName BinderInfo.default (← mkAppExpr (← mkPropNotOp) eq_cond) e1
+          return ← mkApp4Expr (← mkBlasterDIteOp) sort1 eq_cond lam1 lam2
         else return none
       else return none
   | _, _ => return none
@@ -231,15 +231,14 @@ def diteFactorize? (a : Expr) (t : Expr) (e : Expr) : TranslateEnvT (Option Expr
     with
       applyExtraArgs e :=
         if args.size > 4 then
-          let extra_args := args.extract 4 args.size
-          mkAppN e extra_args
+          mkAppRangeExpr e 4 args.size args
         else e
     Note that this function is called only when dite conditional has been optimized,
     i.e., then and else terms still have to be optimized (see DiteChoiceWaitForCond logic in `optimizeStack`).
 
     Assume that f = Expr.const ``Blaster.dite'
 -/
-def optimizeDITEChoice (f : Expr) (args : Array Expr) : TranslateEnvT (Option Expr) := withLocalContext $ do
+def optimizeDITEChoice (f : Expr) (args : Array Expr) : TranslateEnvT (Option Expr) := do
  if args.size < 4 then return none
  -- args[0] is sort parameter
  -- args[1] is cond operand
@@ -249,24 +248,24 @@ def optimizeDITEChoice (f : Expr) (args : Array Expr) : TranslateEnvT (Option Ex
  let c := args[1]!
  let t := args[2]!
  let e := args[3]!
- if let Expr.const ``True _ := c then return applyExtraArgs (mkApp t (← mkTrueIntro))
- if let Expr.const ``False _ := c then return applyExtraArgs (mkApp e (← mkNotFalse))
- if let some r ← diteReduce? c t then return applyExtraArgs r
+ if let Expr.const ``True _ := c then return ← applyExtraArgs (← mkAppExpr t (← mkTrueIntro))
+ if let Expr.const ``False _ := c then return ← applyExtraArgs (← mkAppExpr e (← mkNotFalse))
+ if let some r ← diteReduce? c t then return ← applyExtraArgs r
  if let some r ← diteReduce? (← optimizeNot (← mkPropNotOp) #[c] (cacheResult := false)) e then
-   return applyExtraArgs r
+   return ← applyExtraArgs r
  if let some r ← iteSimp? c t e then
     resetRestart
-    return r
+    return ← applyExtraArgs r -- extra args triggered only when then and else are returning the same function.
+ -- NOTE: no need to consider extra args for diteToProp as ite is not a function
  if let some r ← diteToPropExpr? iteType c t e then return r
  isITESwap? f args
 
  where
    @[always_inline, inline]
-   applyExtraArgs (e : Expr) : Expr :=
+   applyExtraArgs (e : Expr) : TranslateEnvT Expr :=
      if args.size > 4 then
-       let extra_args := args.extract 4 args.size
-       mkAppN e extra_args
-     else e
+       mkAppRangeExpr e 4 args.size args
+     else return e
 
    /-- Given `cond` and `t` the condition and then/else expression for a Blaster.dite' expression,
        perform the following:
@@ -278,7 +277,7 @@ def optimizeDITEChoice (f : Expr) (args : Array Expr) : TranslateEnvT (Option Ex
    diteReduce? (cond : Expr) (t : Expr) : TranslateEnvT (Option Expr) := do
      let hyps := (← get).optEnv.hypothesisContext.hypothesisMap
      if let some p ← inHypMap cond hyps
-     then return mkApp t p
+     then mkAppExpr t p
      else return none
 
 /-- Apply simplification/normalization rules on `Blaster.dite'` in the given order.
@@ -335,6 +334,6 @@ def optimizeDITE (f : Expr) (args : Array Expr) : TranslateEnvT Expr := do
     setRestart
     return r
  if let some r ← diteFactorize? c t e then return r
- return mkApp4 f iteType c t e
+ mkApp4Expr f iteType c t e
 
 end Blaster.Optimize

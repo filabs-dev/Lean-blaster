@@ -6,7 +6,7 @@ namespace Blaster.Optimize
 
 /-- `mkImpliesExpr a b` return expression `a → b` without applying any normalization. -/
 def mkImpliesExpr (a : Expr) (b : Expr) : TranslateEnvT Expr := do
-  return mkForall (← Term.mkFreshBinderName) BinderInfo.default a b
+  mkForallExpr (← Term.mkFreshBinderName) BinderInfo.default a b
 
 /-- Given `a → b`, apply the simplification rules:
     - When isProp:
@@ -22,7 +22,7 @@ def mkImpliesExpr (a : Expr) (b : Expr) : TranslateEnvT Expr := do
 def forallReduction? (a : Expr) (b : Expr) (isProp : Bool) : TranslateEnvT (Option Expr) := do
  if isProp then
    match a with
-   | Expr.const ``True _ => return instantiate1' b (← mkTrueIntro)
+   | Expr.const ``True _ => instantiateShared1 b (← mkTrueIntro)
    | Expr.const ``False _ => mkPropTrue
    | _ => return none
  else return none
@@ -38,7 +38,7 @@ def forallReduction? (a : Expr) (b : Expr) (isProp : Bool) : TranslateEnvT (Opti
    match b with
    | Expr.const ``False _ =>
        setRestart
-       return mkApp (← mkPropNotOp) a
+       mkAppExpr (← mkPropNotOp) a
    | _ => return none
  else return none
 
@@ -54,12 +54,12 @@ def forallReduction? (a : Expr) (b : Expr) (isProp : Bool) : TranslateEnvT (Opti
   let notOp ← mkPropNotOp
   if (← notInHypMap b h).isSome then
     setRestart
-    return mkApp notOp a
+    mkAppExpr notOp a
   else
     let hyps := (← get).optEnv.hypothesisContext.hypothesisMap
     if (← notInHypMap b hyps).isSome then
        setRestart
-       return mkApp notOp a
+       mkAppExpr notOp a
     else return none
 
  /-- Given `a → b`, apply the simplification rules:
@@ -84,15 +84,15 @@ def forallReduction? (a : Expr) (b : Expr) (isProp : Bool) : TranslateEnvT (Opti
 /-- Given `h : a → b` returns `true` only when the following condition is satisfied:
      - ∃ h : a → b := _ ∈ hypothesisContext.hypothesisMap
 -/
-def impliesInHyp (h : Expr) (b : Expr) : TranslateEnvT Bool := do
+def impliesInHyp (h : Expr) : TranslateEnvT Bool := do
   let hyps := (← get).optEnv.hypothesisContext.hypothesisMap
-  return hyps.contains (← mkForallFVar h b)
+  return hyps.contains h
 
 /-- Given `h : a → b`, apply the simplification rules:
     - When isProp ∧ a := p ∈ hypothesisContext.hypothesisMap
-       - When ¬ fVarInExpr h.fvarId! b
+       - When ¬ containsFVar b h.fvarId!
           - return `some b`
-       - When fVarInExpr h.fvarId! b
+       - When containsFVar b h.fvarId!
           - return `some b[h/p]
     - Otherwise:
        - return `none`
@@ -103,9 +103,9 @@ def hypReduction? (h : Expr) (a : Expr) (b : Expr) (isProp : Bool) : TranslateEn
    match (← inHypMap a hyps) with
    | none => return none
    | some p =>
-       if !fVarInExpr h.fvarId! b
+       if !containsFVar b h.fvarId!
        then return b
-       else return (← mkExpr $ Expr.replaceFVar b h p)
+       else return (← replaceShared b (λ h' => do if exprEq h' h then return some p else return none))
  else return none
 
 /-- Apply the following simplification/normalized rules on `forallE`.
@@ -120,9 +120,9 @@ def hypReduction? (h : Expr) (a : Expr) (b : Expr) (isProp : Bool) : TranslateEn
       - e1 → e2 ==> True (if ∃ e2 := _ ∈ h)
       - e1 → e2 ==> True (if ∃ e2 := _ ∈ hypothesisContext.hypothesisMap)
       - e1 → e2 ==> True (if ∃ e := _ ∈ hypothesisContext.hypothesisMap, e = ¬ e1 ∧ isProp)
-      - h : e1 → e2 ==> e2 (if e1 := _ ∈ hypothesisContext.hypothesisMap ∧ ¬ fVarInExpr h.fvarId! e2 ∧ isProp)
-      - h : e1 → e2 ==> e2[h/h'] (if e1 := h' ∈ hypothesisContext.hypothesisMap ∧ fVarInExpr h.fvarId! e2 ∧ isProp)
-      - ∀ (n : t), e ===> e (if isSortOrInhabited t ∧ Type(e) = Prop ∧ ¬ fVarInExpr n.fvarId! e)
+      - h : e1 → e2 ==> e2 (if e1 := _ ∈ hypothesisContext.hypothesisMap ∧ ¬ containsFVar e2 h.fvarId! ∧ isProp)
+      - h : e1 → e2 ==> e2[h/h'] (if e1 := h' ∈ hypothesisContext.hypothesisMap ∧ containsFVar e2 h.fvarId! ∧ isProp)
+      - ∀ (n : t), e ===> e (if isSortOrInhabited t ∧ Type(e) = Prop ∧ ¬ containsFVar e n.fvarId!)
   Assume that `n` is a free variable expression. An error is triggered if this is not the case.
   Assume that `h` corresponds to the hypothesis map updated with hypotheses in `t`.
 -/
@@ -130,11 +130,12 @@ def optimizeForall (n : Expr) (t : Expr) (h : HypothesisMap) (b : Expr) (isProp 
   if let Expr.const ``True _ := b then return b
   if let some r ← isNotDef? t b then return r
   if exprEq t b then if ← isPropEnv t then return (← mkPropTrue)
-  if (← impliesInHyp n b) then return (← mkPropTrue)
+  let imp ← mkForallFVarExpr n b
+  if (← impliesInHyp imp) then return (← mkPropTrue)
   if let some r ← impliesToNeg? t b h then return r
   if let some r ← impliesToTrue? t b h isProp then return r
   if let some r ← hypReduction? n t b isProp then return r
-  if (← (isSortOrInhabited t) <&&> (isPropEnv b) <&&> (pure !fVarInExpr n.fvarId! b)) then return b
-  mkForallFVar n b
+  if (← (isSortOrInhabited t) <&&> (isPropEnv b) <&&> (pure !containsFVar b n.fvarId!)) then return b
+  return imp
 
 end Blaster.Optimize

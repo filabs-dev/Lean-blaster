@@ -106,7 +106,7 @@ def isSortOrInhabited (t : Expr) (existsQuantifier := false) : TranslateEnvT Boo
 def toBoolNotExpr (b : Bool) (e : Expr) : TranslateEnvT Expr := do
   if b
   then return e
-  else return mkApp (← mkBoolNotOp) e
+  else mkAppExpr (← mkBoolNotOp) e
 
 
 /-- Inductive type used to characterize Nat binary operators when
@@ -454,6 +454,7 @@ def isCasesOnRec (e : Expr) : TranslateEnvT Bool := do
   | _ => return false
 
 /-- Return `true` if `e` corresponds to a match or casesOn function. -/
+@[always_inline, inline]
 def isMatchExpr (e : Expr) : TranslateEnvT Bool := do
   match e with
   | Expr.const n l => Option.isSome <$> getMatcherRecInfo? n l
@@ -476,18 +477,21 @@ def getFunBodyAux? (f : Expr) : TranslateEnvT (Option Expr) := do
       then
         let some eqThm ← getUnfoldEqnFor? n
           | throwEnvError "getFunBody: equation theorem expected for {n}"
-        forallTelescope ((← getConstEnvInfo eqThm).type) fun xs eqn => do
+        Meta.forallTelescope ((← getConstEnvInfo eqThm).type) fun xs eqn => do
           let some (_, _, fbody) := eq? eqn
             | throwEnvError "getFunBody: equation expected but got {reprStr eqn}"
           let auxApp ← mkLambdaFVars xs fbody
           let cinfo ← getConstEnvInfo n
-          return auxApp.instantiateLevelParams cinfo.levelParams l
+          hashcons (auxApp.instantiateLevelParams cinfo.levelParams l)
       else
         if let cInfo@(ConstantInfo.defnInfo _) ← getConstEnvInfo n
-        then instantiateValueLevelParams cInfo l
+        then hashcons (← instantiateValueLevelParams cInfo l)
         else return none
 
-  | Expr.proj .. => reduceProj? f  -- case when f is a function defined in a class instance
+  | Expr.proj .. =>
+       -- case when f is a function defined in a class instance
+       let some e ← reduceEnvProj? f | return none
+       hashcons e
 
   | _ => return none
 
@@ -515,21 +519,12 @@ def isFunType (t : Expr) : TranslateEnvT Bool := do
 /-- Same as getFunBodyAux? but cache result -/
 @[always_inline, inline]
 def getFunBody (f : Expr) : TranslateEnvT (Option Expr) := do
-  let useCache := !f.hasMVar
-  if useCache then
-    match (← get).optEnv.memCache.getFunBodyCache.get? f with
-    | some m => return m
-    | none => findBodyAndCache f useCache
-  else findBodyAndCache f useCache
-
-  where
-    @[always_inline, inline]
-    findBodyAndCache (f : Expr) (useCache : Bool) : TranslateEnvT (Option Expr) := do
+  match (← get).optEnv.memCache.getFunBodyCache.get? f with
+  | some m => return m
+  | none =>
        let body ← getFunBodyAux? f
-       unless !useCache do
-         updateFunBodyCache f body
+       updateFunBodyCache f body
        return body
-
 
 /-- Return `true` if `e` corresponds to an undefined type class function application, s.t.:
       - `e := app (Expr.proj c _ _) ...`; and
@@ -538,7 +533,7 @@ def getFunBody (f : Expr) : TranslateEnvT (Option Expr) := do
 -/
 def isUndefinedClassFunApp (e : Expr) : TranslateEnvT Bool := do
   match e.getAppFn' with
-  | p@(Expr.proj c _ _) => return ((← reduceProj? p).isNone && (← isClassConstraint c))
+  | p@(Expr.proj c _ _) => return ((← reduceEnvProj? p).isNone && (← isClassConstraint c))
   | _ => return false
 
 /-- Return `true` only when `e := Expr.const n l` and one of the following condition is satisfied:
@@ -565,6 +560,7 @@ def isNotFunAux (e : Expr) : TranslateEnvT Bool := do
  | _ => return true
 
 /-- Same as isNotFunAux but caches the result. -/
+@[always_inline, inline]
 def isNotFun (e : Expr) : TranslateEnvT Bool := do
  match (← get).optEnv.memCache.isNotFunCache.get? e with
  | some b => return b
@@ -598,7 +594,7 @@ def isNotFoldable
      - f is not an undefined type class function
      - f is not a match application
 -/
-def getUnfoldFunDef? (f: Expr) (args: Array Expr) : TranslateEnvT (Option BetaLambdaResult) := withLocalContext $ do
+def getUnfoldFunDef? (f: Expr) (args: Array Expr) : TranslateEnvT (Option BetaLambdaResult) := do
  if (← isNotFoldable f args) then return none
  match ← getFunBody f with
  | some fbody =>
@@ -610,7 +606,7 @@ def getUnfoldFunDef? (f: Expr) (args: Array Expr) : TranslateEnvT (Option BetaLa
       -- check if reduced application is an instance class function
       let f' := reduced.getAppFn'
       if Expr.isProj f' then
-        match ← getFunBody f' with
+        match ← getFunBodyAux? f' with -- to avoid MVar cache
         | some fbody' =>
            let betaRes' ← betaLambdaEnv fbody' reduced.getAppArgs
            return some { betaRes' with prevMVarIdDecls := betaRes.prevMVarIdDecls ++ betaRes'.prevMVarIdDecls}
@@ -625,7 +621,7 @@ partial def unfoldOpaqueFunDef (f : Expr) (args : Array Expr) : TranslateEnvT (O
   match ← getFunBody f with
   | none => return none -- case when class function is undefined but has the expected constraints (e.g., LawfulBEq)
   | some fbody =>
-     let reduced := betaLambda fbody args
+     let reduced ← betaLambdaShared fbody args
      let f' := reduced.getAppFn'
      let args' := reduced.getAppArgs
      if (← isFoldable f' args')
@@ -677,6 +673,6 @@ partial def hasSorryTheorem (e : Expr) (msg : MessageData) : TranslateEnvT Unit 
     This function is expected to be used only when updating a match return type
 -/
 def updateMatchReturnType (eType : Expr) (pType : Expr) : TranslateEnvT Expr := do
-  lambdaTelescope pType fun params _body => mkLambdaFVars' params eType
+  lambdaTelescope pType fun params _body => mkLambdaFVarsExpr params eType
 
 end Blaster.Optimize

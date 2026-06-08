@@ -32,7 +32,7 @@ namespace Blaster.Optimize
      - Otherwise:
          - return none
 -/
-def reduceApp? (f : Expr) (args: Array Expr) : TranslateEnvT (Option BetaLambdaResult) := withLocalContext $ do
+def reduceApp? (f : Expr) (args: Array Expr) : TranslateEnvT (Option BetaLambdaResult) := do
  if let some r ← isOpaqueRecReduction? f args then return r
  if (← isOpaqueFunExpr f args) then return none
  if let some r ← isFunRecReduction? f args then return r
@@ -71,7 +71,7 @@ def optimizeAppAux (f : Expr) (args: Array Expr) : TranslateEnvT Expr := do
   if let some e ← optimizeDecide? f args then return e
   if let some e ← optimizeRelational? f args then return e
   if let some e ← optimizeString? f args then return e
-  return mkAppN f args
+  mkAppNExpr f args
 
 
 /-- Perform the following:
@@ -100,7 +100,7 @@ def optimizeApp
   else
     match (← isFunPropagation? e) with
     | some r => return Sum.inl (r :: stack)
-    | none => stackContinuity stack (← mkExpr e) -- cache expression and proceed with continuity
+    | none => stackContinuity stack e -- proceed with continuity
 
   where
     @[always_inline, inline]
@@ -121,13 +121,13 @@ def optimizeApp
      - otherwise `none`
     Assume that `f` does not satisfy `isNotFun` predicate
 -/
-def normPartialFun? (f : Expr) (args : Array Expr) : TranslateEnvT (Option Expr) := withLocalContext $ do
+def normPartialFun? (f : Expr) (args : Array Expr) : TranslateEnvT (Option Expr) := do
  if isFunITE f then return none
  let pInfo ← getFunEnvInfo f
  if pInfo.paramsInfo.size <= args.size then return none
  let nbImplicits := pInfo.paramsInfo.foldl (fun acc p => if !p.isExplicit then acc + 1 else acc) 0
  if nbImplicits == args.size then return none
- etaExpand (mkAppN f args)
+ etaExpand (← mkAppNExpr f args)
 
  where
    isFunITE (e : Expr) : Bool :=
@@ -151,11 +151,10 @@ def normPartialFun? (f : Expr) (args : Array Expr) : TranslateEnvT (Option Expr)
     Assumes that an entry exists for each opaque recursive function in `recFunMap` before
     optimization is performed (see function `cacheOpaqueRecFun`).
 -/
-def normOpaqueAndRecFun (s : OptimizeStack) (xs : List OptimizeStack) :
-  TranslateEnvT OptimizeContinuity := withLocalContext $ do
+def normOpaqueAndRecFun (s : OptimizeStack) (xs : List OptimizeStack) : TranslateEnvT OptimizeContinuity := do
   match s with
   | .InitOpaqueRecExpr uf uargs =>
-      let Expr.const n _ := uf | return (← stackContinuity xs (← mkAppExpr uf uargs))
+      let Expr.const n _ := uf | return (← stackContinuity xs (← mkAppNExpr uf uargs))
       let isOpaqueRec ← isOpaqueRecFun uf uargs
       if (← isRecursiveFun n) || isOpaqueRec
       then
@@ -237,12 +236,6 @@ def normOpaqueAndRecFun (s : OptimizeStack) (xs : List OptimizeStack) :
          return (auxApp.getAppFn', auxApp.getAppArgs)
      else return (f, args)
 
-   normRecOpaque (f : Expr) : Bool :=
-     match f with
-     | Expr.const ``Nat.beq _
-     | Expr.const ``Nat.ble _ => true
-     | _ => false
-
    /-- Given `rf` a function application instance (see function `getInstApp`) and `params` its
        implicit parameter inffo (see function `getImplicitParameters`), perform the following:
          let instanceArgs := [ params[i] | ∀ i ∈ [0..params.size-1] ∧ params[i].isInstance ]
@@ -263,14 +256,14 @@ def normOpaqueAndRecFun (s : OptimizeStack) (xs : List OptimizeStack) :
      (uf rf : Expr) (uargs : Array Expr)
      (params : ImplicitParameters) (xs : List OptimizeStack) : TranslateEnvT OptimizeContinuity := do
      if params.isEmpty then
-       return ← stackContinuity xs (← mkExpr rf (cacheResult := !(normRecOpaque rf))) -- catch fun expression
+       return ← stackContinuity xs rf
      if exprEq uf rf then
        -- case for when same recursive call
        -- trace[Optimize.recFun.app] "same recursive call case {reprStr rf} {reprStr uargs}"
        if rf.isConst then
          optimizeApp rf uargs xs
        else -- polyomrphic case: we need to remove the generic parameters
-         let auxApp := rf.beta (← getEffectiveParams params)
+         let auxApp ← betaLambdaShared rf (← getEffectiveParams params)
          let (f, args) := getAppFnWithArgs auxApp
          optimizeApp f args xs
      else if rf.isConst then
@@ -279,7 +272,7 @@ def normOpaqueAndRecFun (s : OptimizeStack) (xs : List OptimizeStack) :
          -- trace[Optimize.recFun.app] "non-polymorphic equivalent case {reprStr rf} {reprStr eargs}"
          optimizeApp rf eargs xs
      else
-       let auxApp := rf.beta (← getEffectiveParams params)
+       let auxApp ← betaLambdaShared rf (← getEffectiveParams params)
        if auxApp.isLambda then
          -- case for partially applied functions, i.e., some explicit arguments not provided
          let appCall := getLambdaBody auxApp

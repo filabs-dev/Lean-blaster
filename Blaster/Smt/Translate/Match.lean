@@ -14,12 +14,6 @@ structure MatchResult where
   /-- Ite term generated when translating each match pattern -/
   iteTerm : Option SmtTerm
 
-@[always_inline, inline]
-def removeAndOptNamedPatternExpr (p : Expr) : TranslateEnvT Expr := do
- -- set start local context
-  updateLocalContext (← mkLocalContext)
-  withLocalContext $ do removeNamedPatternExpr p
-
 mutual
 /-- Generate the necessary let expressions when translating a `match` to an smt if-then-else, such that:
     given `se` a match discriminator that has already been translated to an smt term,
@@ -156,7 +150,7 @@ end
 private partial def mkCond
   (se : SmtTerm) (pp : Expr) (andTerms : Array SmtTerm)
   (termTranslator : Expr → TranslateEnvT SmtTerm) : TranslateEnvT (Array SmtTerm) := do
-  let p' ← removeAndOptNamedPatternExpr pp
+  let p' ← removeNamedPatternExpr pp
   if isCstLiteral p' || isBoolCtor p' then
     -- case: isIntNatStrCst p' ∨ isBoolCtor p'
     return (andTerms.push (eqSmt (← termTranslator p') se))
@@ -199,7 +193,7 @@ def translateMatchAux?
   (idx : Nat) (discrs : Array Expr) (lhs : Array Expr)
   (rhs : Expr) (params : Array Expr)
   (_matchType : Expr) (acc : Option MatchResult) : TranslateEnvT (Option MatchResult) := do
-  let rhs := betaLambda rhs params
+  let rhs ← betaLambdaShared rhs params
   let hvars ← params.foldlM insertFVars .emptyWithCapacity
   if idx == 0 then -- last pattern translated first
     -- translate all discriminators and keep in MatchResult

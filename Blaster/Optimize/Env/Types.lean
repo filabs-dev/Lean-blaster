@@ -101,15 +101,15 @@ instance instBeqEnvName : BEq Name where
     if nameEq x y then true
     else Name.beq x y
 
-abbrev HashConsMap := Std.HashMap SharedExpr Lean.Expr
-abbrev HypothesisMap := Std.HashMap Lean.Expr Lean.Expr
-abbrev RewriteCacheMap := Std.HashMap Lean.Expr Lean.Expr
-abbrev NotEqPatterns := Std.HashSet Lean.Expr -- an element corresponding to a match pattern
-abbrev MatchNotEqPatternMap := Std.HashMap Lean.Expr NotEqPatterns  -- with key corresponding to a match discriminator
+abbrev HashConsSet := Std.HashSet SharedExpr
+abbrev HypothesisMap := Std.HashMap PtrExpr Lean.Expr
+abbrev RewriteCacheMap := Std.HashMap PtrExpr Lean.Expr
+abbrev NotEqPatterns := Std.HashSet PtrExpr -- an element corresponding to a match pattern
+abbrev MatchNotEqPatternMap := Std.HashMap PtrExpr NotEqPatterns  -- with key corresponding to a match discriminator
 abbrev EqualityMap := Std.HashMap PtrExpr Lean.Expr -- with key corresponding to expression to be replaced.
-abbrev BetaLambdaMap := Std.HashMap (Lean.Expr × Nat) BetaLambda -- with Nat corresponding to number of args applied to lambda expression.
-abbrev ForallMetaMap := Std.HashMap Lean.Expr ForallMeta
-abbrev MVarAssignments := Std.HashMap Lean.Expr Lean.Expr
+abbrev BetaLambdaMap := Std.HashMap (PtrExpr × Nat) BetaLambda -- with Nat corresponding to number of args applied to lambda expression.
+abbrev ForallMetaMap := Std.HashMap PtrExpr ForallMeta
+abbrev MVarAssignments := Std.HashMap PtrExpr Lean.Expr
 
 /-- Type to keep hypothesis context -/
 structure HypothesisContext where
@@ -193,6 +193,7 @@ structure CommonExpr where
   intTDiv : Expr
   intTMod : Expr
   intToNat : Expr
+  internalRecFun : Expr
   le : Expr
   lt : Expr
   ltCstr : Expr
@@ -216,52 +217,61 @@ structure CommonExpr where
   propOr : Expr
   propTrue : Expr
   propType : Expr
+  stringMk : Expr
+  stringType : Expr
   trueIntro : Expr
 
+
+structure GenericMatchResult where
+  /-- Generic match type used to perform match structural equality check -/
+  appType : Expr
+  /-- Generic parameters for polymorphic match (if any) -/
+  genericFVars : Array Expr
+deriving Inhabited, Repr
 
 /-- Type defining the memoization cache for internally demanding functions. -/
 structure MemoizeEnv where
   /-- Cache memoizing the isRecursiveFun result -/
-  isRecFunCache : Std.HashMap Lean.Name Bool
+  isRecFunCache : Std.HashMap PtrName Bool
 
   /-- Cache memoizing the isInstance result -/
-  isInstanceCache : Std.HashMap Lean.Name Bool
+  isInstanceCache : Std.HashMap PtrName Bool
 
   /-- Cache memoizing the isClassConstraint result -/
-  isClassCache : Std.HashMap Lean.Name Bool
+  isClassCache : Std.HashMap PtrName Bool
 
   /-- Cache memoizing the getMatcherRecInfo? result -/
-  getMatcherCache : Std.HashMap Lean.Name (Option MatcherRecInfo)
+  getMatcherCache : Std.HashMap PtrName (Option MatcherRecInfo)
 
   /-- Cache memoizing the getConstInfo result -/
-  getConstInfoCache : Std.HashMap Lean.Name ConstantInfo
+  getConstInfoCache : Std.HashMap PtrName ConstantInfo
 
   /-- Cache memoizing the inferType result -/
-  inferTypeCache : Std.HashMap Lean.Expr Lean.Expr
+  inferTypeCache : Std.HashMap PtrExpr Lean.Expr
 
   /-- Cache memoizing MatchInfo -/
-  isMatcherCache : Std.HashMap Lean.Name MatchInfo
+  isMatcherCache : Std.HashMap PtrName MatchInfo
 
   /-- Cache memoizing isPartialDef -/
-  isPartialCache : Std.HashMap Lean.Name Bool
+  isPartialCache : Std.HashMap PtrName Bool
 
   /-- Cache memoizing getFunEnvInfo result -/
-  getFunEnvInfoCache : Std.HashMap Lean.Expr FunEnvInfo
+  getFunEnvInfoCache : Std.HashMap PtrExpr FunEnvInfo
 
   /-- Cache memoizing getFunBody result -/
-  getFunBodyCache : Std.HashMap Lean.Expr (Option Lean.Expr)
+  getFunBodyCache : Std.HashMap PtrExpr (Option Lean.Expr)
 
   /-- Cache memoizing isProp result -/
-  isPropCache : Std.HashMap Lean.Expr Bool
+  isPropCache : Std.HashMap PtrExpr Bool
 
   /-- Cache memoizing match to ite normalization -/
-  isMatchToIte : Std.HashMap Lean.Name Bool
+  isMatchToIte : Std.HashMap PtrName Bool
 
   /-- Cache memoizing isNotFun result -/
-  isNotFunCache : Std.HashMap Lean.Expr Bool
+  isNotFunCache : Std.HashMap PtrExpr Bool
 
   /-- Cache memoizing getMatchAlts result -/
-  matchAltsCache : Std.HashMap Expr (Array Expr)
+  matchAltsCache : Std.HashMap PtrExpr (Array Expr)
 
   /-- Cache memoizing betaLambda. -/
   betaLambdaCache : BetaLambdaMap
@@ -271,6 +281,9 @@ structure MemoizeEnv where
 
   /-- Commonly used expression -/
   commonExpr : CommonExpr
+
+  /-- Cache memoizing genericMatchType result -/
+  genericMatchCache : Std.HashMap PtrExpr GenericMatchResult
 
 private def mkCommonExpr : CommonExpr :=
   let le := mkConst ``LE.le [levelZero]
@@ -323,6 +336,7 @@ private def mkCommonExpr : CommonExpr :=
   , intTDiv := mkConst ``Int.tdiv
   , intTMod := mkConst ``Int.tmod
   , intToNat := mkConst ``Int.toNat
+  , internalRecFun := mkConst `_recFun
   , le
   , lt
   , ltCstr := mkConst ``LT [levelZero]
@@ -346,6 +360,8 @@ private def mkCommonExpr : CommonExpr :=
   , propOr := mkConst ``Or
   , propTrue := mkConst ``True
   , propType := mkSort levelZero
+  , stringMk := mkConst ``String.mk
+  , stringType := mkConst ``String
   , trueIntro := mkConst ``True.intro
   }
 
@@ -365,9 +381,10 @@ instance : Inhabited MemoizeEnv where
     isMatchToIte := Std.HashMap.emptyWithCapacity 123,
     isNotFunCache := Std.HashMap.emptyWithCapacity 1024,
     matchAltsCache := Std.HashMap.emptyWithCapacity,
-    betaLambdaCache := Std.HashMap.emptyWithCapacity 1024
-    forallMetaCache := Std.HashMap.emptyWithCapacity 1024
+    betaLambdaCache := Std.HashMap.emptyWithCapacity 1024,
+    forallMetaCache := Std.HashMap.emptyWithCapacity 1024,
     commonExpr := mkCommonExpr
+    genericMatchCache := Std.HashMap.emptyWithCapacity 123
   }
 
 structure LocalDeclContext where
@@ -381,7 +398,7 @@ deriving Inhabited
 /-- Type defining the environment used when optimizing a lean theorem. -/
 structure OptimizeEnv where
   /-- Cache use for hashconsing expressions -/
-  hashConsCache : HashConsMap
+  hashConsCache : HashConsSet
 
   /-- Cache memoizing the normalization and rewriting performed on the lean theorem according
       to a given context.
@@ -394,7 +411,7 @@ structure OptimizeEnv where
   localRewriteCache : RewriteCacheMap
 
   /-- Cache memoizing synthesized instances for Inhabited/LawfulBEq constraint. -/
-  synthInstanceCache : Std.HashMap Lean.Expr (Option Lean.Expr)
+  synthInstanceCache : Std.HashMap PtrExpr (Option Lean.Expr)
 
   /-- Cache memoizing type for a match application of the form
        `f.match.n [p₁, ..., pₙ, d₁, ..., dₖ,, pa₍₁₎₍₁₎ → .. → pa₍₁₎₍ₖ₎ → rhs₁, ..., pa₍ₘ₎₍₁₎ → .. → pa₍ₘ₎₍ₖ₎ → rhsₘ]`, s.t.:
@@ -402,7 +419,7 @@ structure OptimizeEnv where
       where, `p₁, ..., pₙ` correspond to the arguments instantiating polymorphic params.
       This is used to determine equivalence between match functions (see function `structEqMatch?`).
   -/
-  matchCache: Std.HashMap Lean.Expr Lean.Expr
+  matchCache: Std.HashMap PtrExpr Lean.Expr
 
   /-- Cache memoizing instances of recursive functions.
       An entry in this map is expected to be of the form `f x₁ ... xₙ := fdef`,
@@ -411,18 +428,18 @@ structure OptimizeEnv where
         - fdef: correspond to the recursive function body.
       TODO: UPDATE SPEC
   -/
-  recFunInstCache : Std.HashMap Lean.Expr Lean.Expr
+  recFunInstCache : Std.HashMap PtrExpr Lean.Expr
 
   /-- Cache keeping track of visited recursive function.
       Note that we here keep track of each instantiated polymorphic function.
   -/
-  recFunCache: Std.HashSet Lean.Expr
+  recFunCache: Std.HashSet PtrExpr
 
   /-- Map to keep the normalized definition for each recursive function,
       which is also used to determine structural equivalence between functions
       (see function `storeRecFunDef`).
   -/
-  recFunMap: Std.HashMap Lean.Expr Lean.Expr
+  recFunMap: Std.HashMap PtrExpr Lean.Expr
 
   /-- Hypothesis context that is populated whether an implication or ite is encountered.
       The context is used only when optimization the implication's body or the then/else term of an ite.
@@ -453,14 +470,12 @@ structure OptimizeEnv where
   /-- MVar assignment map using only during beta-reduction and unification. -/
   mAssignments : MVarAssignments
 
-initialize contextId : IO.Ref UInt64 ← IO.mkRef (0 : UInt64)
-
 
 instance : Inhabited OptimizeEnv where
   default :=
    let memCache := default
-   let globalRewriteCache :=
-     List.foldr (fun (c : Expr) s => s.insert c c) (Std.HashMap.emptyWithCapacity 2048)
+   let hashConsCache :=
+     List.foldr (fun (c : Expr) s => s.insert c) (Std.HashSet.emptyWithCapacity 4096)
      [ memCache.commonExpr.beq
      , memCache.commonExpr.blasterDite
      , memCache.commonExpr.blasterDecide
@@ -490,14 +505,14 @@ instance : Inhabited OptimizeEnv where
      , memCache.commonExpr.intLt
      , memCache.commonExpr.intMul
      , memCache.commonExpr.intNeg
-     -- Uncomment for hashconscache
-     -- , memCache.commonExpr.intNegSucc
+     , memCache.commonExpr.intNegSucc
      , memCache.commonExpr.intOfNat
      , memCache.commonExpr.intPow
      , memCache.commonExpr.intSub
      , memCache.commonExpr.intTDiv
      , memCache.commonExpr.intTMod
      , memCache.commonExpr.intToNat
+     , memCache.commonExpr.internalRecFun
      , memCache.commonExpr.le
      , memCache.commonExpr.lt
      , memCache.commonExpr.ltCstr
@@ -521,10 +536,12 @@ instance : Inhabited OptimizeEnv where
      , memCache.commonExpr.propOr
      , memCache.commonExpr.propTrue
      , memCache.commonExpr.propType
+     , memCache.commonExpr.stringMk
+     , memCache.commonExpr.stringType
      , memCache.commonExpr.trueIntro
      ]
-   { hashConsCache := Std.HashMap.emptyWithCapacity,
-     globalRewriteCache,
+   { hashConsCache,
+     globalRewriteCache := Std.HashMap.emptyWithCapacity 2048,
      localRewriteCache := Std.HashMap.emptyWithCapacity,
      synthInstanceCache := Std.HashMap.emptyWithCapacity,
      matchCache := Std.HashMap.emptyWithCapacity,
@@ -566,12 +583,12 @@ instance : Inhabited TranslateOptions where
 abbrev TopLevelVars := Array (List (SmtSymbol × Lean.Name))
 
 abbrev ConversionFunCache := Std.HashMap (SortExpr × SortExpr) SmtSymbol
-abbrev AbstractTypeCache := Std.HashMap Expr SmtSymbol
+abbrev AbstractTypeCache := Std.HashMap PtrExpr SmtSymbol
 
 /-- Type defining the environment used when translating to Smt-Lib. -/
 structure SmtEnv where
   /-- Cache memoizing the translation to Smt-Lib term. -/
-  translateCache : Std.HashMap Lean.Expr SmtTerm
+  translateCache : Std.HashMap PtrExpr SmtTerm
 
   /-- Smt-Lib commands emitted to the backend solver. -/
   smtCommands : Array SmtCommand
@@ -607,7 +624,7 @@ structure SmtEnv where
            with n corresponding to a unique smt symbol name.
      See note on `IndTypeDeclaration`.
   -/
-  indTypeInstCache : Std.HashMap Lean.Expr IndTypeDeclaration
+  indTypeInstCache : Std.HashMap PtrExpr IndTypeDeclaration
 
   /-- Cache keeping track of opaque functions, recursive function instances as well as undefined class functions
       that have already been translated.
@@ -619,7 +636,7 @@ structure SmtEnv where
           for each recursive function or undefined class function instances.
       TODO: UPDATE SPEC
   -/
-  funInstCache : Std.HashMap Lean.Expr SmtQualifiedIdent
+  funInstCache : Std.HashMap PtrExpr SmtQualifiedIdent
 
   /-- Hash keeping track of all translated fvars. (see function fvarIdToSmtSymbol)  -/
   fvarsCache : Std.HashMap FVarId Nat
@@ -691,6 +708,7 @@ instance : Inhabited SmtEnv where
    }
 
 /-- Type defining the environment used when optimizing a lean theorem and translating to Smt-lib. -/
+
 structure TranslateEnv where
   /-- Environment used when translating to Smt-ling. -/
   smtEnv : SmtEnv
@@ -704,6 +722,26 @@ instance : Inhabited TranslateEnv where
     }
 
 abbrev TranslateEnvT := StateRefT TranslateEnv MetaM
+
+/-- Type to represent the parameters instantiating the implicit arguments for a given function.
+    (see function `getImplicitParameters`)
+-/
+structure ImplicitInfo where
+  /-- Corresponds to an effective parameter for a given function (implicit or not). -/
+  effectiveArg : Expr
+
+  /-- Flag set to `true` when the effective parameter instantiates an implicit parameter. -/
+  isInstance : Bool
+
+  /-- Flag set to `true` when the effective parameter instantiates an implicit parameter
+      but is still polymorphic, i.e., predicate `isGenericParam` is satisfied.
+  -/
+  isGeneric : Bool
+
+deriving Repr, Inhabited
+
+abbrev ImplicitParameters := Array ImplicitInfo
+
 
 def getMCtx' : MetaM MetavarContext := do
   return (← get).mctx
@@ -731,19 +769,26 @@ macro_rules
   modify fun ⟨s, o⟩ => ⟨s, f o⟩
 
 /-- Update global rewrite cache with `a := b`. -/
-@[inline] def updateGlobalRewriteCache (a : Expr) (b : Expr) : TranslateEnvT Unit :=
-  modifyOptEnv fun ⟨o1, globalRewriteCache, o3, o4, o5, o6, o7, o8, o9, o10, o11, o12, o13, o14, o15⟩ =>
-                   ⟨o1, globalRewriteCache.insert a b, o3, o4, o5, o6, o7, o8, o9, o10, o11, o12, o13, o14, o15⟩
+@[inline] def updateHashConsCache (a : SharedExpr) : TranslateEnvT Unit := do
+  modifyOptEnv fun ⟨hashConsCache, o2, o3, o4, o5, o6, o7, o8, o9, o10, o11, o12, o13, o14, o15⟩ =>
+                   ⟨hashConsCache.insert a, o2, o3, o4, o5, o6, o7, o8, o9, o10, o11, o12, o13, o14, o15⟩
+
+
+/-- Update global rewrite cache with `a := b`. -/
+@[always_inline, inline]
+def updateGlobalRewriteCache (a : Expr) (b : Expr) : TranslateEnvT Unit := do
+  modifyOptEnv
+    fun ⟨o1, globalRewriteCache, o3, o4, o5, o6, o7, o8, o9, o10, o11, o12, o13, o14, o15⟩ =>
+      ⟨o1, globalRewriteCache.insert a b|>.insertIfNew b b, o3, o4, o5, o6, o7, o8, o9, o10, o11, o12, o13, o14, o15⟩
+
 
 /-- Update local rewrite cache with `a := b`. -/
-@[inline] def updateLocalRewriteCache (a : Expr) (b : Expr) : TranslateEnvT Unit :=
-  modifyOptEnv fun ⟨o1, o2, localRewriteCache, o4, o5, o6, o7, o8, o9, o10, o11, o12, o13, o14, o15⟩ =>
-                   ⟨o1, o2, localRewriteCache.insert a b, o4, o5, o6, o7, o8, o9, o10, o11, o12, o13, o14, o15⟩
+@[always_inline, inline]
+def updateLocalRewriteCache (a : Expr) (b : Expr) : TranslateEnvT Unit :=
+  modifyOptEnv
+    fun ⟨o1, o2, localRewriteCache, o4, o5, o6, o7, o8, o9, o10, o11, o12, o13, o14, o15⟩ =>
+      ⟨o1, o2, localRewriteCache.insert a b|>.insertIfNew b b, o4, o5, o6, o7, o8, o9, o10, o11, o12, o13, o14, o15⟩
 
-/-- Update both global and local rewrite caches with `a := b`. -/
-@[inline] def updateRewriteCaches (a : Expr) (b : Expr) : TranslateEnvT Unit :=
-  modifyOptEnv fun ⟨o1, globalRewriteCache, localRewriteCache, o4, o5, o6, o7, o8, o9, o10, o11, o12, o13, o14, o15⟩ =>
-                   ⟨o1, globalRewriteCache.insert a b, localRewriteCache.insert a b, o4, o5, o6, o7, o8, o9, o10, o11, o12, o13, o14, o15⟩
 
 /-- Update synthesize decidable instance cache with `a := b`. -/
 @[always_inline, inline]
@@ -757,7 +802,7 @@ def updateHypothesis (h : HypothesisContext) (localCache : RewriteCacheMap) : Tr
                    ⟨o1, o2, localCache, o3, o4, o5, o6, o7, h, o9, o10, o11, o12, o13, o14, o15⟩
 
 @[always_inline, inline]
-def updateEqualityMap (lhs : Expr) (rhs : Expr) : TranslateEnvT Unit := do
+def updateEqualityMap (lhs : Expr) (rhs : Expr) : TranslateEnvT Unit :=
   modifyOptEnv fun ⟨o1, o2, o3, o4, o5, o6, o7, o8, ⟨hypothesisMap, equalityMap⟩, o9, o10, o11, o12, o13, o14, o15⟩ =>
                    ⟨o1, o2, o3, o4, o5, o6, o7, o8, ⟨hypothesisMap, equalityMap.insert lhs rhs⟩, o9, o10, o11, o12, o13, o14, o15⟩
 
@@ -840,6 +885,32 @@ def getMatchContext : TranslateEnvT MatchNotEqPatternMap :=
   return (← get).optEnv.matchInContext
 
 
+/--
+  Return the local declaration for the given free variable.
+  Throw an exception if local declaration is not in the current local context.
+-/
+@[always_inline, inline]
+def _root_.Lean.FVarId.getEnvDecl (fvarId : FVarId) : TranslateEnvT LocalDecl := do
+  match (← get).optEnv.ctx.ctx.find? fvarId with
+  | some d => return d
+  | none   => throwEnvError "unknown fvar {reprStr fvarId}"
+
+def _root_.Lean.FVarId.getEnvValue? (fvarId : FVarId) : TranslateEnvT (Option Expr) :=
+  return (← fvarId.getEnvDecl).value?
+
+def _root_.Lean.FVarId.getEnvType (fvarId : FVarId) : TranslateEnvT Expr :=
+  return (← fvarId.getEnvDecl).type
+
+def _root_.Lean.FVarId.getEnvUserName (fvarId : FVarId) : TranslateEnvT Name :=
+  return (← fvarId.getEnvDecl).userName
+
+/-- Return `true` only when e is a FVar of type `∀ α₀ → ... → αₙ`. -/
+@[always_inline, inline]
+def isQuantifiedFun (e : Expr) : TranslateEnvT Bool :=
+  match e with
+  | Expr.fvar v => return (← v.getEnvType).isForall
+  | _ => return false
+
 @[always_inline, inline]
 def mkLocalContext : MetaM LocalDeclContext :=
   return { ctx := ← getLCtx, localInsts := ← getLocalInstances }
@@ -854,68 +925,73 @@ def withLocalContext (f : TranslateEnvT α) : TranslateEnvT α := do
              ⟨s, ⟨o1, o2, o3, o4, o5, o6, o7, o8, o9, o10, f o11, o12, o13, o14, o15⟩⟩
 
 @[inline] def updateConstInfoCache (n : Name) (info : ConstantInfo) : TranslateEnvT Unit :=
-  modifyMemCache fun ⟨m1, m2, m3, m4, getConstInfoCache, m6, m7, m8, m9, m10, m11, m12, m13, m14, m15, m16, m17⟩ =>
-                     ⟨m1, m2, m3, m4, getConstInfoCache.insert n info, m6, m7, m8, m9, m10, m11, m12, m13, m14, m15, m16, m17⟩
+  modifyMemCache fun ⟨m1, m2, m3, m4, getConstInfoCache, m6, m7, m8, m9, m10, m11, m12, m13, m14, m15, m16, m17, m18⟩ =>
+                     ⟨m1, m2, m3, m4, getConstInfoCache.insert n info, m6, m7, m8, m9, m10, m11, m12, m13, m14, m15, m16, m17, m18⟩
 
 @[inline] def updateBetaLambdaCache (e : Expr) (nbArgs : Nat) (decl : BetaLambda) : TranslateEnvT Unit := do
-  modifyMemCache fun ⟨m1, m2, m3, m4, m5, m6, m7, m8, m9, m10, m11, m12, m13, m14, betaLambdaCache, m16, m17⟩ =>
-                     ⟨m1, m2, m3, m4, m5, m6, m7, m8, m9, m10, m11, m12, m13, m14, betaLambdaCache.insert (e, nbArgs) decl, m16, m17⟩
+  modifyMemCache fun ⟨m1, m2, m3, m4, m5, m6, m7, m8, m9, m10, m11, m12, m13, m14, betaLambdaCache, m16, m17, m18⟩ =>
+                     ⟨m1, m2, m3, m4, m5, m6, m7, m8, m9, m10, m11, m12, m13, m14, betaLambdaCache.insert (e, nbArgs) decl, m16, m17, m18⟩
 
 @[inline] def updateForallMetaCache (t : Expr) (inst : ForallMeta) : TranslateEnvT Unit := do
-  modifyMemCache fun ⟨m1, m2, m3, m4, m5, m6, m7, m8, m9, m10, m11, m12, m13, m14, m15, forallMetaCache, m17⟩ =>
-                     ⟨m1, m2, m3, m4, m5, m6, m7, m8, m9, m10, m11, m12, m13, m14, m15, forallMetaCache.insert t inst, m17⟩
+  modifyMemCache fun ⟨m1, m2, m3, m4, m5, m6, m7, m8, m9, m10, m11, m12, m13, m14, m15, forallMetaCache, m17, m18⟩ =>
+                     ⟨m1, m2, m3, m4, m5, m6, m7, m8, m9, m10, m11, m12, m13, m14, m15, forallMetaCache.insert t inst, m17, m18⟩
 
 @[inline] def updateInstanceCache (f : Name) (b : Bool) : TranslateEnvT Unit :=
-  modifyMemCache fun ⟨m1, isInstanceCache, m3, m4, m5, m6, m7, m8, m9, m10, m11, m12, m13, m14, m15, m16, m17⟩ =>
-                     ⟨m1, isInstanceCache.insert f b, m3, m4, m5, m6, m7, m8, m9, m10, m11, m12, m13, m14, m15, m16, m17⟩
+  modifyMemCache fun ⟨m1, isInstanceCache, m3, m4, m5, m6, m7, m8, m9, m10, m11, m12, m13, m14, m15, m16, m17, m18⟩ =>
+                     ⟨m1, isInstanceCache.insert f b, m3, m4, m5, m6, m7, m8, m9, m10, m11, m12, m13, m14, m15, m16, m17, m18⟩
 
 @[inline] def updateIsRecFunCache (f : Name) (b : Bool) : TranslateEnvT Unit :=
-  modifyMemCache fun ⟨isRecFunCache, m2, m3, m4, m5, m6, m7, m8, m9, m10, m11, m12, m13, m14, m15, m16, m17⟩ =>
-                     ⟨isRecFunCache.insert f b, m2, m3, m4, m5, m6, m7, m8, m9, m10, m11, m12, m13, m14, m15, m16, m17⟩
+  modifyMemCache fun ⟨isRecFunCache, m2, m3, m4, m5, m6, m7, m8, m9, m10, m11, m12, m13, m14, m15, m16, m17, m18⟩ =>
+                     ⟨isRecFunCache.insert f b, m2, m3, m4, m5, m6, m7, m8, m9, m10, m11, m12, m13, m14, m15, m16, m17, m18⟩
 
 @[inline] def updateIsClassCache (n : Name) (b : Bool) : TranslateEnvT Unit :=
-  modifyMemCache fun ⟨m1, m2, isClassCache, m4, m5, m6, m7, m8, m9, m10, m11, m12, m13, m14, m15, m16, m17⟩ =>
-                     ⟨m1, m2, isClassCache.insert n b, m4, m5, m6, m7, m8, m9, m10, m11, m12, m13, m14, m15, m16, m17⟩
+  modifyMemCache fun ⟨m1, m2, isClassCache, m4, m5, m6, m7, m8, m9, m10, m11, m12, m13, m14, m15, m16, m17, m18⟩ =>
+                     ⟨m1, m2, isClassCache.insert n b, m4, m5, m6, m7, m8, m9, m10, m11, m12, m13, m14, m15, m16, m17, m18⟩
 
 @[inline] def updateMatcherCache (n : Name) (m : Option MatcherRecInfo) : TranslateEnvT Unit :=
-  modifyMemCache fun ⟨m1, m2, m3, getMatcherCache, m5, m6, m7, m8, m9, m10, m11, m12, m13, m14, m15, m16, m17⟩ =>
-                     ⟨m1, m2, m3, getMatcherCache.insert n m, m5, m6, m7, m8, m9, m10, m11, m12, m13, m14, m15, m16, m17⟩
+  modifyMemCache fun ⟨m1, m2, m3, getMatcherCache, m5, m6, m7, m8, m9, m10, m11, m12, m13, m14, m15, m16, m17, m18⟩ =>
+                     ⟨m1, m2, m3, getMatcherCache.insert n m, m5, m6, m7, m8, m9, m10, m11, m12, m13, m14, m15, m16, m17, m18⟩
 
 @[inline] def updateIsMatcherCache (n : Name) (mInfo : MatchInfo) : TranslateEnvT Unit := do
-  modifyMemCache fun ⟨m1, m2, m3, m4, m5, m6, isMatcherCache, m8, m9, m10, m11, m12, m13, m14, m15, m16, m17⟩ =>
-                     ⟨m1, m2, m3, m4, m5, m6, isMatcherCache.insert n mInfo, m8, m9, m10, m11, m12, m13, m14, m15, m16, m17⟩
+  modifyMemCache fun ⟨m1, m2, m3, m4, m5, m6, isMatcherCache, m8, m9, m10, m11, m12, m13, m14, m15, m16, m17, m18⟩ =>
+                     ⟨m1, m2, m3, m4, m5, m6, isMatcherCache.insert n mInfo, m8, m9, m10, m11, m12, m13, m14, m15, m16, m17, m18⟩
 
 @[inline] def updateIsPartialCache (n : Name) (b : Bool) : TranslateEnvT Unit := do
-  modifyMemCache fun ⟨m1, m2, m3, m4, m5, m6, m7, isPartialCache, m9, m10, m11, m12, m13, m14, m15, m16, m17⟩ =>
-                     ⟨m1, m2, m3, m4, m5, m6, m7, isPartialCache.insert n b, m9, m10, m11, m12, m13, m14, m15, m16, m17⟩
+  modifyMemCache fun ⟨m1, m2, m3, m4, m5, m6, m7, isPartialCache, m9, m10, m11, m12, m13, m14, m15, m16, m17, m18⟩ =>
+                     ⟨m1, m2, m3, m4, m5, m6, m7, isPartialCache.insert n b, m9, m10, m11, m12, m13, m14, m15, m16, m17, m18⟩
 
 @[inline] def updateInferTypeCache (e : Expr) (t : Expr) : TranslateEnvT Unit := do
-  modifyMemCache fun ⟨m1, m2, m3, m4, m5, inferTypeCache, m7, m8, m9, m10, m11, m12, m13, m14, m15, m16, m17⟩ =>
-                     ⟨m1, m2, m3, m4, m5, inferTypeCache.insert e t, m7, m8, m9, m10, m11, m12, m13, m14, m15, m16, m17⟩
+  modifyMemCache fun ⟨m1, m2, m3, m4, m5, inferTypeCache, m7, m8, m9, m10, m11, m12, m13, m14, m15, m16, m17, m18⟩ =>
+                     ⟨m1, m2, m3, m4, m5, inferTypeCache.insert e t, m7, m8, m9, m10, m11, m12, m13, m14, m15, m16, m17, m18⟩
 
 @[inline] def updatePropCache (e : Expr) (b : Bool) : TranslateEnvT Unit := do
-  modifyMemCache fun ⟨m1, m2, m3, m4, m5, m6, m7, m8, m9, m10, isPropCache, m12, m13, m14, m15, m16, m17⟩ =>
-                     ⟨m1, m2, m3, m4, m5, m6, m7, m8, m9, m10, isPropCache.insert e b, m12, m13, m14, m15, m16, m17⟩
+  modifyMemCache fun ⟨m1, m2, m3, m4, m5, m6, m7, m8, m9, m10, isPropCache, m12, m13, m14, m15, m16, m17, m18⟩ =>
+                     ⟨m1, m2, m3, m4, m5, m6, m7, m8, m9, m10, isPropCache.insert e b, m12, m13, m14, m15, m16, m17, m18⟩
 
 @[inline] def updateFunInfoCache (f : Expr) (info : FunEnvInfo) : TranslateEnvT Unit := do
-  modifyMemCache fun ⟨m1, m2, m3, m4, m5, m6, m7, m8, getFunEnvInfoCache, m10, m11, m12, m13, m14, m15, m16, m17⟩ =>
-                     ⟨m1, m2, m3, m4, m5, m6, m7, m8, getFunEnvInfoCache.insert f info, m10, m11, m12, m13, m14, m15, m16, m17⟩
+  modifyMemCache fun ⟨m1, m2, m3, m4, m5, m6, m7, m8, getFunEnvInfoCache, m10, m11, m12, m13, m14, m15, m16, m17, m18⟩ =>
+                     ⟨m1, m2, m3, m4, m5, m6, m7, m8, getFunEnvInfoCache.insert f info, m10, m11, m12, m13, m14, m15, m16, m17, m18⟩
 
 @[inline] def updateFunBodyCache (f : Expr) (body : Option Expr) : TranslateEnvT Unit := do
-  modifyMemCache fun ⟨m1, m2, m3, m4, m5, m6, m7, m8, m9, getFunBodyCache, m11, m12, m13, m14, m15, m16, m17⟩ =>
-                     ⟨m1, m2, m3, m4, m5, m6, m7, m8, m9, getFunBodyCache.insert f body, m11, m12, m13, m14, m15, m16, m17⟩
+  modifyMemCache fun ⟨m1, m2, m3, m4, m5, m6, m7, m8, m9, getFunBodyCache, m11, m12, m13, m14, m15, m16, m17, m18⟩ =>
+                     ⟨m1, m2, m3, m4, m5, m6, m7, m8, m9, getFunBodyCache.insert f body, m11, m12, m13, m14, m15, m16, m17, m18⟩
 
 @[inline] def updateIsNotFunCache (e : Expr) (b : Bool) : TranslateEnvT Unit := do
-  modifyMemCache fun ⟨m1, m2, m3, m4, m5, m6, m7, m8, m9, m10, m11, m12, isNotFunCache, m14, m15, m16, m17⟩ =>
-                     ⟨m1, m2, m3, m4, m5, m6, m7, m8, m9, m10, m11, m12, isNotFunCache.insert e b, m14, m15, m16, m17⟩
+  modifyMemCache fun ⟨m1, m2, m3, m4, m5, m6, m7, m8, m9, m10, m11, m12, isNotFunCache, m14, m15, m16, m17, m18⟩ =>
+                     ⟨m1, m2, m3, m4, m5, m6, m7, m8, m9, m10, m11, m12, isNotFunCache.insert e b, m14, m15, m16, m17, m18⟩
 
 @[inline] def updateMatchAltsCache (genApp : Expr) (alts : Array Expr) : TranslateEnvT Unit := do
-  modifyMemCache fun ⟨m1, m2, m3, m4, m5, m6, m7, m8, m9, m10, m11, m12, m13, matchAltsCache, m15, m16, m17⟩ =>
-                     ⟨m1, m2, m3, m4, m5, m6, m7, m8, m9, m10, m11, m12, m13, matchAltsCache.insert genApp alts, m15, m16, m17⟩
+  modifyMemCache fun ⟨m1, m2, m3, m4, m5, m6, m7, m8, m9, m10, m11, m12, m13, matchAltsCache, m15, m16, m17, m18⟩ =>
+                     ⟨m1, m2, m3, m4, m5, m6, m7, m8, m9, m10, m11, m12, m13, matchAltsCache.insert genApp alts, m15, m16, m17, m18⟩
 
 @[inline] def updateMatchToIteCache (n : Name) (b : Bool) : TranslateEnvT Unit := do
-  modifyMemCache fun ⟨m1, m2, m3, m4, m5, m6, m7, m8, m9, m10, m11, isMatchToIte, m13, m14, m15, m16, m17⟩ =>
-                     ⟨m1, m2, m3, m4, m5, m6, m7, m8, m9, m10, m11, isMatchToIte.insert n b, m13, m14, m15, m16, m17⟩
+  modifyMemCache fun ⟨m1, m2, m3, m4, m5, m6, m7, m8, m9, m10, m11, isMatchToIte, m13, m14, m15, m16, m17, m18⟩ =>
+                     ⟨m1, m2, m3, m4, m5, m6, m7, m8, m9, m10, m11, isMatchToIte.insert n b, m13, m14, m15, m16, m17, m18⟩
+
+
+@[inline] def updateGenericMatchCache (genType : Expr) (g : GenericMatchResult) : TranslateEnvT Unit := do
+  modifyMemCache fun ⟨m1, m2, m3, m4, m5, m6, m7, m8, m9, m10, m11, m12, m13, m14, m15, m16, m17, genericMatchCache⟩ =>
+                     ⟨m1, m2, m3, m4, m5, m6, m7, m8, m9, m10, m11, m12, m13, m14, m15, m16, m17, genericMatchCache.insert genType g⟩
 
 /-- Return `true` if optimize option `normalizeFunCall` is set to `true`. -/
 def isOptimizeRecCall : TranslateEnvT Bool :=
@@ -928,383 +1004,5 @@ def findGlobalCache (a : Expr) (env : TranslateEnv) : Option Expr :=
 @[always_inline, inline]
 def findLocalCache (a : Expr) (env : TranslateEnv) : Option Expr :=
   env.optEnv.localRewriteCache.get? a
-
-
-/-- Return `a'` if `a := a'` is already in optimization cache.
-    Otherwise, the following actions are performed:
-      - add `a := a` in cache only when cacheResult is set to true
-      - return `a`
--/
-@[always_inline, inline]
-def mkExpr (a : Expr) (cacheResult := true) : TranslateEnvT Expr := do
-   match findGlobalCache a (← get) with
-   | some a' => return a'
-   | none => do
-       if cacheResult then
-         updateRewriteCaches a a
-       return a
-
-/-- Internal generalized rec fun const to be used for in normalized recursive
-    definition kept in `recFunMap`.
--/
-def internalRecFun : Name := `_recFun
-
-/-- Tag expression as recursive call. This metadata is used when
-    replacing a recursive call function with `internalRecfun`.
--/
-@[always_inline, inline]
-def tagAsRecursiveCall (e : Expr) : Expr :=
- mkAnnotation `_solver.recursivecall e
-
-/-- Return `some b` if `e := mkAnnotation `_solver.recursivecall b'`. -/
-def toTaggedRecursiveCall? (e : Expr) : Option Expr :=
- match e with
- | Expr.mdata d b =>
-      if d.size == 1 && d.getBool `_solver.recursivecall false
-      then some b else none
- | _ => none
-
-/-- Return `true` if `e := mkAnnotation `_solver.recursivecall b'`. -/
-def isTaggedRecursiveCall (e : Expr) : Bool :=
- match e with
- | Expr.mdata d _ => d.size == 1 && d.getBool `_solver.recursivecall
- | _ => false
-
-
-/-- Return cached `Bool` type. -/
-def mkBoolType : TranslateEnvT Expr :=
-  return (← get).optEnv.memCache.commonExpr.boolType
-
-/-- Return cached `true` boolean constructort. -/
-def mkBoolTrue : TranslateEnvT Expr :=
-  return (← get).optEnv.memCache.commonExpr.boolTrue
-
-/-- Return cached `false` boolean constructor. -/
-def mkBoolFalse : TranslateEnvT Expr :=
-  return (← get).optEnv.memCache.commonExpr.boolFalse
-
-/-- Given `b` a boolean value return the corresponding
-    boolean constructor expression and cache result.
--/
-def mkBoolLit (b : Bool) : TranslateEnvT Expr :=
-  if b then mkBoolTrue else mkBoolFalse
-
-/-- Return `not` boolean operator and cache result. -/
-def mkBoolNotOp : TranslateEnvT Expr :=
-  return (← get).optEnv.memCache.commonExpr.boolNot
-
-/-- Return `or` boolean operator and cache result. -/
-def mkBoolOrOp : TranslateEnvT Expr :=
-  return (← get).optEnv.memCache.commonExpr.boolOr
-
-/-- Return `and` boolean operator and cache result. -/
-def mkBoolAndOp : TranslateEnvT Expr :=
-  return (← get).optEnv.memCache.commonExpr.boolAnd
-
-/-- Return `Prop` type and cache result. -/
-def mkPropType : TranslateEnvT Expr :=
-  return (← get).optEnv.memCache.commonExpr.propType
-
-/-- Return `True` Prop and cache result. -/
-def mkPropTrue : TranslateEnvT Expr :=
-  return (← get).optEnv.memCache.commonExpr.propTrue
-
-/-- Return `False` Prop and cache result. -/
-def mkPropFalse : TranslateEnvT Expr :=
-  return (← get).optEnv.memCache.commonExpr.propFalse
-
-/-- Given `b` a boolean value return the corresponding
-    propositional expression and cache result.
--/
-def mkPropLit (b : Bool) : TranslateEnvT Expr :=
-  if b then mkPropTrue else mkPropFalse
-
-/-- Return `Not` operator and cache result. -/
-def mkPropNotOp : TranslateEnvT Expr :=
-  return (← get).optEnv.memCache.commonExpr.propNot
-
-/-- Return `Or` operator and cache result. -/
-def mkPropOrOp : TranslateEnvT Expr :=
-  return (← get).optEnv.memCache.commonExpr.propOr
-
-/-- Return `And` operator and cache result. -/
-def mkPropAndOp : TranslateEnvT Expr :=
-  return (← get).optEnv.memCache.commonExpr.propAnd
-
-
-/-- Return `BEq.beq` operator and cache result. -/
-def mkBeqOp : TranslateEnvT Expr :=
-  return (← get).optEnv.memCache.commonExpr.beq
-
-/-- Return `Eq` operator and cache result. -/
-def mkEqOp : TranslateEnvT Expr :=
-  return (← get).optEnv.memCache.commonExpr.eq
-
-/-- Return `Blaster.dite'` operator and cache result. -/
-def mkBlasterDIteOp : TranslateEnvT Expr :=
-  return (← get).optEnv.memCache.commonExpr.blasterDite
-
-
-/-- Return `LE.le` operator and cache result. -/
-def mkLeOp : TranslateEnvT Expr :=
-  return (← get).optEnv.memCache.commonExpr.le
-
-/-- Return `LT` const expression and cache result. -/
-def mkLTConst : TranslateEnvT Expr :=
-  return (← get).optEnv.memCache.commonExpr.ltCstr
-
-
-/-- Return `LT.lt` operator and cache result. -/
-def mkLtOp : TranslateEnvT Expr :=
-  return (← get).optEnv.memCache.commonExpr.lt
-
-/-- Return `Decidable` const expression and cache result. -/
-def mkDecidableConst : TranslateEnvT Expr := mkExpr (mkConst ``Decidable)
-
-/-- Return `Decidable` const expression and cache result. -/
-def mkDecidableEqConst : TranslateEnvT Expr := mkExpr (mkConst ``DecidableEq)
-
-/-- Return `Blaster.decide'` const expression and cache result. -/
-def mkBlasterDecideConst : TranslateEnvT Expr :=
-  return (← get).optEnv.memCache.commonExpr.blasterDecide
-
-/-- Return `Inhabited` const expression and cache result. -/
-def mkInhabitedConst : TranslateEnvT Expr :=
-    return (← get).optEnv.memCache.commonExpr.inhabited
-
-/-- Return `LawfulBEq` const expression and cache result. -/
-def mkLawfulBEqConst : TranslateEnvT Expr :=
-    return (← get).optEnv.memCache.commonExpr.lawfulBEq
-
-/-- Return `True.intro` const expression and cache result. -/
-def mkTrueIntro : TranslateEnvT Expr :=
-    return (← get).optEnv.memCache.commonExpr.trueIntro
-
-/-- Return `not_false` const expression and cache result. -/
-def mkNotFalse : TranslateEnvT Expr :=
-    return (← get).optEnv.memCache.commonExpr.notFalse
-
-/-- Return `of_decide_eq_true` const expression and cache result. -/
-def mkOfDecideEqTrue : TranslateEnvT Expr := mkExpr (mkConst ``of_decide_eq_true)
-
-/-- Return `of_decide_eq_false` const expression and cache result. -/
-def mkOfDecideEqFalse : TranslateEnvT Expr := mkExpr (mkConst ``of_decide_eq_false)
-
-/-- Return `Eq.refl` const expression and cache result. -/
-def mkEqRefl : TranslateEnvT Expr := mkExpr (mkConst ``Eq.refl [levelOne])
-
-/-- Return `Nat` Type and cache result. -/
-def mkNatType : TranslateEnvT Expr :=
-    return (← get).optEnv.memCache.commonExpr.natType
-
-/-- Create a `Nat.add` operator expression and cache result. -/
-def mkNatAddOp : TranslateEnvT Expr :=
-  return (← get).optEnv.memCache.commonExpr.natAdd
-
-/-- Create a `Nat.sub` operator expression and cache result. -/
-def mkNatSubOp : TranslateEnvT Expr :=
-  return (← get).optEnv.memCache.commonExpr.natSub
-
-/-- Create a `Nat.mul` operator expression and cache result. -/
-def mkNatMulOp : TranslateEnvT Expr :=
-  return (← get).optEnv.memCache.commonExpr.natMul
-
-/-- Creata a `Nat.div` operator expression and cache result. -/
-def mkNatDivOp : TranslateEnvT Expr :=
-  return (← get).optEnv.memCache.commonExpr.natDiv
-
-/-- Create a `Nat.mod` operator expression and cache result. -/
-def mkNatModOp : TranslateEnvT Expr :=
-  return (← get).optEnv.memCache.commonExpr.natMod
-
-/-- Create a `Nat.pow` operator expression and cache result. -/
-def mkNatPowOp : TranslateEnvT Expr :=
-  return (← get).optEnv.memCache.commonExpr.natPow
-
-/-- Return cached `Nat.beq` operator -/
-def natBeq : TranslateEnvT Expr :=
-  return (← get).optEnv.memCache.commonExpr.natBeq
-
-/-- Return cached `Nat.ble` operator -/
-def natBle : TranslateEnvT Expr :=
- return (← get).optEnv.memCache.commonExpr.natBle
-
-/-- Return `Nat.blt` operator and cache result. -/
-def mkNatBltOp : TranslateEnvT Expr :=
- return (← get).optEnv.memCache.commonExpr.natBlt
-
-/-- Return `Int` Type and cache result. -/
-def mkIntType : TranslateEnvT Expr :=
- return (← get).optEnv.memCache.commonExpr.intType
-
-/-- Return `Int.add` operator and cache result. -/
-def mkIntAddOp : TranslateEnvT Expr :=
- return (← get).optEnv.memCache.commonExpr.intAdd
-
-/-- Return `Int.mul` operator and cache result. -/
-def mkIntMulOp : TranslateEnvT Expr :=
- return (← get).optEnv.memCache.commonExpr.intMul
-
-
-/-- Create an `Int.pow` operator expression and cache result. -/
-def mkIntPowOp : TranslateEnvT Expr :=
- return (← get).optEnv.memCache.commonExpr.intPow
-
-
-/-- Create an `Int.ediv` operator expression and cache result. -/
-def mkIntEDivOp : TranslateEnvT Expr :=
- return (← get).optEnv.memCache.commonExpr.intEDiv
-
-/-- Create an `Int.emod` operator expression and cache result. -/
-def mkIntEModOp : TranslateEnvT Expr :=
-  return (← get).optEnv.memCache.commonExpr.intEMod
-
-/-- Return `Int.fdiv` operator and cache result. -/
-def mkIntFDivOp : TranslateEnvT Expr :=
-  return (← get).optEnv.memCache.commonExpr.intFDiv
-
-/-- Return `Int.fmod` operator and cache result. -/
-def mkIntFModOp : TranslateEnvT Expr :=
-  return (← get).optEnv.memCache.commonExpr.intFMod
-
-/-- Return `Int.tdiv` operator and cache result. -/
-def mkIntTDivOp : TranslateEnvT Expr :=
-  return (← get).optEnv.memCache.commonExpr.intTDiv
-
-/-- Return `Int.tmod` operator and cache result. -/
-def mkIntTModOp : TranslateEnvT Expr :=
-  return (← get).optEnv.memCache.commonExpr.intTMod
-
-/-- Return `Int.neg` operator and cache result. -/
-def mkIntNegOp : TranslateEnvT Expr :=
-  return (← get).optEnv.memCache.commonExpr.intNeg
-
-/-- Return `Int.ofNat` constructor and cache result. -/
-def mkIntOfNat : TranslateEnvT Expr :=
-  return (← get).optEnv.memCache.commonExpr.intOfNat
-
-/-- Return `Int.negSucc` constructor and cache result. -/
-def mkIntNegSucc : TranslateEnvT Expr :=
-  return (← get).optEnv.memCache.commonExpr.intNegSucc
-
-/-- Return `Int.toNat` operator and cache result. -/
-def mkIntToNatOp : TranslateEnvT Expr :=
-  return (← get).optEnv.memCache.commonExpr.intToNat
-
-/-- `mkAppExpr f #[a₀, ..., aₙ]` constructs the application `f a₀ ... aₙ` and cache the result. -/
-def mkAppExpr (f : Expr) (args: Array Expr) : TranslateEnvT Expr :=
-  mkExpr (mkAppN f args)
-
-/-- Return "==" Nat operator and cache result. -/
-def mkNatBEqOp : TranslateEnvT Expr :=
-  return (← get).optEnv.memCache.commonExpr.natBEqInst
-
-/-- Return the `<` Nat operator and cache result. -/
-def mkNatLtOp : TranslateEnvT Expr :=
-  return (← get).optEnv.memCache.commonExpr.natLt
-
-/-- Return the `<` Int operator and cache result. -/
-def mkIntLtOp : TranslateEnvT Expr :=
-  return (← get).optEnv.memCache.commonExpr.intLt
-
-def mkForallFVar (n : Expr) (b : Expr) : MetaM Expr := do
-  let fv := n.fvarId!
-  if fVarInExpr fv b then
-    mkForallFVars #[n] b
-  else
-    let decl ← fv.getDecl
-    return mkForall decl.userName decl.binderInfo decl.type b
-
-@[always_inline, inline]
-def mkForallFVars' (fvars : Array Expr) (b : Expr) : MetaM Expr :=
-  fvars.foldrM (λ v acc => mkForallFVar v acc) b
-
-/-- `mkForallExpr n b` constructs `∀ n, b` and cache result. -/
-@[always_inline, inline]
-def mkForallExpr (n : Expr) (b : Expr) : TranslateEnvT Expr := do
-  mkExpr (← mkForallFVar n b)
-
-def mkLambdaFVar (n : Expr) (b : Expr) : MetaM Expr := do
-  let fv := n.fvarId!
-  if fVarInExpr fv b then
-    mkLambdaFVars #[n] b
-  else
-    let decl ← fv.getDecl
-    return mkLambda decl.userName decl.binderInfo decl.type b
-
-@[always_inline, inline]
-def mkLambdaFVars' (fvars : Array Expr) (b : Expr) : MetaM Expr :=
-  fvars.foldrM (λ v acc => mkLambdaFVar v acc) b
-
-/-- `mkLambdaExpr n b` constructs `fun n => b` and cache result. -/
-@[always_inline, inline]
-def mkLambdaExpr (n : Expr) (b : Expr) : TranslateEnvT Expr := do
-  mkExpr (← mkLambdaFVar n b)
-
-/-- `mkNatLitExpr n` constructs `Expr.lit (Literal.natVal n)` and cache result. -/
-def mkNatLitExpr (n : Nat) : TranslateEnvT Expr :=
-  mkExpr (mkRawNatLit n)
-
-/-- Return Nat `a = b` but don't cache result. -/
-def mkNatEqExpr (a : Expr) (b : Expr) : TranslateEnvT Expr := do
-  return mkApp3 (← mkEqOp) (← mkNatType) a b
-
-/-- Return Nat `a < b` and don't cache result. -/
-def mkNatLtExpr (a : Expr) (b : Expr) : TranslateEnvT Expr := do
- return mkApp2 (← mkNatLtOp) a b
-
-/-- `evalBinNatOp f n1 n2 perform the following:
-      -  let r := f n1 n2
-      - construct nat literal for `r`
-      - cache result and return r
--/
-def evalBinNatOp (f: Nat -> Nat -> Nat) (n1 n2 : Nat) : TranslateEnvT Expr :=
-  mkNatLitExpr (f n1 n2)
-
-/-- `mkIntLitExpr n` constructs and cache an Int literal expression, i.e.,
-     either `Int.ofNat (Expr.lit (Literal.natVal n)` or `Int.negSucc (Expr.lit (Literal.natVal n)`.
--/
-def mkIntLitExpr (n : Int) : TranslateEnvT Expr := do
-  match n with
-  | Int.ofNat n => mkExpr (mkApp (← mkIntOfNat) (← mkNatLitExpr n))
-  | Int.negSucc n => mkExpr (mkApp (← mkIntNegSucc) (← mkNatLitExpr n))
-
-/-- Return Int `a = b` and don't cache result. -/
-def mkIntEqExpr (a : Expr) (b : Expr) : TranslateEnvT Expr := do
-  return mkApp3 (← mkEqOp) (← mkIntType) a b
-
-/-- Returns Int `a < b` and don't cache result. -/
-def mkIntLtExpr (a : Expr) (b : Expr) : TranslateEnvT Expr := do
-  return mkApp2 (← mkIntLtOp) a b
-
-/-- `mkNatNegExpr n` constructs and cache the negation of a Nat literal expression, i.e.,
-     Int.negSucc (Expr.lit (Literal.natVal (n - 1))`.
--/
-def mkNatNegExpr (n : Nat) : TranslateEnvT Expr := do
-  mkExpr (mkApp (← mkIntNegSucc) (← mkNatLitExpr (n - 1)))
-
-/- Given `e` of type `Bool`, return `b = e` but don't cache result.  -/
-def mkEqBool (e : Expr) (b : Bool) : TranslateEnvT Expr := do
-  return mkApp3 (← mkEqOp) (← mkBoolType) (← mkBoolLit b) e
-
-/-- `evalBinIntOp f n1 n2 perform the following:
-      - let r := f n1 n2
-      - construct int literal for `r`
-      - cache result and return r
--/
-@[always_inline, inline]
-def evalBinIntOp (f: Int -> Int -> Int) (n1 n2 : Int) : TranslateEnvT Expr :=
-  mkIntLitExpr (f n1 n2)
-
-/-- `mkStrLitExpr s` constructs `Expr.lit (Literal.strVal s)` and cache result. -/
-def mkStrLitExpr (s : String) : TranslateEnvT Expr :=
-  mkExpr (mkStrLit s)
-
-
-/-- `mkDecidableConstraint e` constructs constraint [Decidable e] and cache the result. -/
-def mkDecidableConstraint (e : Expr) (cacheDecidableCst := true) : TranslateEnvT Expr := do
-  let decideCstr := mkApp (← mkDecidableConst) e
-  if cacheDecidableCst then mkExpr decideCstr else return decideCstr
-
 
 end Blaster.Optimize

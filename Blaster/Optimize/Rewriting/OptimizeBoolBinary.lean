@@ -54,7 +54,7 @@ def optimizeBoolAnd (f : Expr) (args : Array Expr) : TranslateEnvT Expr := do
  if isBoolNotExprOf op2 op1 then return (← mkBoolFalse)
  if let some r ← andBoolReduction? op1 op2 then return r
  -- no caching at this level as optimizeBoolAnd is called by optimizeDecideBoolAnd
- return mkApp2 f op1 op2
+ mkApp2Expr f op1 op2
 
  /-- Given `a` and `b` the operands for `or`, apply the simplification rules:
      - When true = a := _ ∈ hypothesisContext.hypothesisMap,
@@ -104,6 +104,6 @@ def optimizeBoolOr (f : Expr) (args : Array Expr) : TranslateEnvT Expr := do
  if isBoolNotExprOf op2 op1 then return (← mkBoolTrue)
  if let some r ← orBoolReduction? op1 op2 then return r
  -- no caching at this level as optimizeBoolAnd is called by optimizeDecideBoolOr
- return mkApp2 f op1 op2
+ mkApp2Expr f op1 op2
 
 end Blaster.Optimize

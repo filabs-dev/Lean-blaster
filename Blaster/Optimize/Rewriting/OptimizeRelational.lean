@@ -120,7 +120,7 @@ def intLtNorm? (op1 : Expr) (op2 : Expr) : TranslateEnvT (Option Expr) := do
  let some (e1, e2) := intAdd? op2 | return none
  let some 1 := isIntValue? e1 | return none
  setRestart
- return mkApp (← mkPropNotOp) (← mkIntLtExpr e2 op1)
+ mkAppExpr (← mkPropNotOp) (← mkIntLtExpr e2 op1)
 
 /-- Given `op1` and `op2` corresponding to the operands for `LT.lt`:
       - return `some b < 0` when `op1 := 0` ∧ op2 := -b ∧ Type(op1) = Int`
@@ -169,7 +169,7 @@ def natLtNorm? (op1 : Expr) (op2 : Expr) : TranslateEnvT (Option Expr) := do
  let some (e1, e2) := natAdd? op2 | return none
  let some 1 := isNatValue? e1 | return none
  setRestart
- return mkApp (← mkPropNotOp) (← mkNatLtExpr e2 op1)
+ mkAppExpr (← mkPropNotOp) (← mkNatLtExpr e2 op1)
 
 
 /-- Given `op1` and `op2` corresponding to the operands for `LT.lt` such that,
@@ -238,11 +238,11 @@ def predCstLTInHyp (op1 : Expr) (op2 : Expr) : TranslateEnvT Bool := do
  match isNatValue? op1 with
  | some n =>
       let pred_n ← evalBinNatOp Nat.sub n 1
-      return hyps.contains (mkApp (← mkPropNotOp) (← mkNatLtExpr pred_n op2))
+      return hyps.contains (← mkAppExpr (← mkPropNotOp) (← mkNatLtExpr pred_n op2))
  | none =>
     let some n := isIntValue? op1 | return false
     let pred_n ← evalBinIntOp Int.sub n 1
-    return hyps.contains (mkApp (← mkPropNotOp) (← mkIntLtExpr pred_n op2))
+    return hyps.contains (← mkAppExpr (← mkPropNotOp) (← mkIntLtExpr pred_n op2))
 
 /-- Apply the following simplification/normalization rules on `LT.lt` :
      - e1 < e2 ==> False (if e1 =ₚₜᵣ e2)
@@ -285,8 +285,8 @@ def predCstLTInHyp (op1 : Expr) (op2 : Expr) : TranslateEnvT Bool := do
    Do nothing if operator is partially applied (i.e., args.size < 4)
 -/
 def optimizeLT (f : Expr) (args: Array Expr) : TranslateEnvT Expr := do
- if !(← isOpaqueRelational f.constName args) then return (mkAppN f args)
- if args.size != 4 then return (mkAppN f args)
+ if !(← isOpaqueRelational f.constName args) then return ← mkAppNExpr f args
+ if args.size != 4 then return ← mkAppNExpr f args
  -- args[0] is sort parameter
  -- args[1] LT instance
  -- args[2] left operand
@@ -313,7 +313,7 @@ def optimizeLT (f : Expr) (args: Array Expr) : TranslateEnvT Expr := do
  if let some r ← intLtNorm? op1 op2 then return r
  if let some r ← natLtNorm? op1 op2 then return r
  if let some r ← intZeroLtSum? op1 op2 then return r
- return mkAppN f args
+ mkAppNExpr f args
 
  where
    /- Given `op1` and `op2` corresponding to the operands for `LT.lt`,
@@ -327,10 +327,10 @@ def optimizeLT (f : Expr) (args: Array Expr) : TranslateEnvT Expr := do
      match op1, op2 with
      | Expr.app (Expr.const ``Int.neg _) e1, Expr.app (Expr.const ``Int.neg _) e2 =>
          setRestart
-         return mkApp2 (← mkIntLtOp) e2 e1
+         mkApp2Expr (← mkIntLtOp) e2 e1
      | Expr.app (Expr.const ``Int.ofNat _) e1, Expr.app (Expr.const ``Int.ofNat _) e2 =>
           setRestart
-          return mkApp2 (← mkNatLtOp) e1 e2
+          mkApp2Expr (← mkNatLtOp) e1 e2
      | _, _ => return none
 
    /-- Given `op1` and `op2` corresponding to the operands for `LT.lt` such that,
@@ -347,9 +347,9 @@ def optimizeLT (f : Expr) (args: Array Expr) : TranslateEnvT Expr := do
      let minValue := min n1 n2
      let leftValue := n1 - minValue
      let rightValue := n2 - minValue
-     let op1' := mkApp2 (← mkNatAddOp) (← mkNatLitExpr leftValue) e2
-     let op2' := mkApp2 (← mkNatAddOp) (← mkNatLitExpr rightValue) e4
-     return mkApp4 f args[0]! args[1]! op1' op2'
+     let op1' ← mkApp2Expr (← mkNatAddOp) (← mkNatLitExpr leftValue) e2
+     let op2' ← mkApp2Expr (← mkNatAddOp) (← mkNatLitExpr rightValue) e4
+     mkApp4Expr f args[0]! args[1]! op1' op2'
 
    /-- Given `op1` and `op2` corresponding to the operands for `LT.lt` such that,
      `op1 := N1 + a`, `op2 := N2 + b` and Type(a) = Int`:
@@ -365,9 +365,9 @@ def optimizeLT (f : Expr) (args: Array Expr) : TranslateEnvT Expr := do
      let minValue := min n1 n2
      let leftValue := n1 - minValue
      let rightValue := n2 - minValue
-     let op1' := mkApp2 (← mkIntAddOp) (← mkIntLitExpr leftValue) e2
-     let op2' := mkApp2 (← mkIntAddOp) (← mkIntLitExpr rightValue) e4
-     return mkApp4 f args[0]! args[1]! op1' op2'
+     let op1' ← mkApp2Expr (← mkIntAddOp) (← mkIntLitExpr leftValue) e2
+     let op2' ← mkApp2Expr (← mkIntAddOp) (← mkIntLitExpr rightValue) e4
+     mkApp4Expr f args[0]! args[1]! op1' op2'
 
 
 /-- Apply the following snormalization rule on `LE.le` :
@@ -382,7 +382,7 @@ def optimizeLT (f : Expr) (args: Array Expr) : TranslateEnvT Expr := do
    Assume that f = Expr.const ``LE.le.
 -/
 def optimizeLE (f : Expr) (args: Array Expr) : TranslateEnvT Expr := do
- if !(← isOpaqueRelational f.constName args) then return (mkAppN f args)
+ if !(← isOpaqueRelational f.constName args) then return ← mkAppNExpr f args
  if args.size == 4 then
    -- args[0] is sort parameter
    -- args[1] Le instance
@@ -397,19 +397,19 @@ def optimizeLE (f : Expr) (args: Array Expr) : TranslateEnvT Expr := do
    -- we need to return a lambda term here, i.e.,
    -- λ e1 e2 => ¬ (e2 < e1)
    let le_type := args[0]!
-   let body ← mkNotLtExpr le_type (mkBVar 0) (mkBVar 1)
-   let lam1 ← mkExpr (mkLambda `y BinderInfo.default le_type body)
-   mkExpr (mkLambda `x BinderInfo.default le_type lam1)
+   let body ← mkNotLtExpr le_type (← mkBVarExpr 0) (← mkBVarExpr 1)
+   let lam1 ← mkLambdaExpr `y BinderInfo.default le_type body
+   mkLambdaExpr `x BinderInfo.default le_type lam1
  else throwEnvError "optimizeLE: at least 2 arguments expected but got {reprStr args}"
 
  where
    mkNotLtExpr (t : Expr) (op1 : Expr) (op2 : Expr) : TranslateEnvT Expr := do
      let ltInst ← findLtInstance t
-     let ltExpr := mkApp4 (← mkLtOp) t ltInst op1 op2
-     return mkApp (← mkPropNotOp) ltExpr
+     let ltExpr ← mkApp4Expr (← mkLtOp) t ltInst op1 op2
+     mkAppExpr (← mkPropNotOp) ltExpr
 
    findLtInstance (t : Expr) : TranslateEnvT Expr := do
-     let some ltInst ← trySynthConstraintInstance? (mkApp (← mkLTConst) t)
+     let some ltInst ← trySynthConstraintInstance? (← mkAppExpr (← mkLTConst) t)
        | throwEnvError "optimizeLE: synthesize instance for [LT {reprStr t} cannot be found"
      return ltInst
 
