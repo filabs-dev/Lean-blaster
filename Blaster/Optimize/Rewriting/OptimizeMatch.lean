@@ -7,15 +7,19 @@ import Blaster.Optimize.Telescope
 open Lean Meta Elab
 namespace Blaster.Optimize
 
-private partial def isCstMatchPropAux (stack : List Expr) : TranslateEnvT Bool := do
+structure CstMatchResult where
+  result : Bool
+  isMatchITE : Bool
+
+private partial def isCstMatchPropAux (stack : List Expr) (isMatchITE : Bool := false) : TranslateEnvT CstMatchResult := do
   match stack with
-  | [] => return true
+  | [] => return {result := true, isMatchITE }
   | p :: xs =>
-    if (← isNormConstructor p) then isCstMatchPropAux xs
+    if (← isNormConstructor p) then isCstMatchPropAux xs isMatchITE
     else
      match dite'? p with
      | some (_sort, _cond, e1, e2) =>
-          isCstMatchPropAux ((← extractDependentITEExpr e1) :: (← extractDependentITEExpr e2) :: xs)
+          isCstMatchPropAux ((← extractDependentITEExpr e1) :: (← extractDependentITEExpr e2) :: xs) (isMatchITE := true)
      | none =>
          match p with
          | Expr.app .. =>
@@ -24,10 +28,10 @@ private partial def isCstMatchPropAux (stack : List Expr) : TranslateEnvT Bool :
                  -- NOTE: we also need to cater for function as return type,
                  -- i.e., match expression returns a function.
                  if p.getAppNumArgs > mInfo.arity
-                 then return false
-                 else isCstMatchPropAux (updateStackWithMatchRhs mInfo xs p (mInfo.arity - 1))
-              | _ => return false
-         | _ => return false
+                 then return {result := false, isMatchITE}
+                 else isCstMatchPropAux (updateStackWithMatchRhs mInfo xs p (mInfo.arity - 1)) (isMatchITE := true)
+              | _ => return {result := false, isMatchITE}
+         | _ => return {result := false, isMatchITE}
 
  where
     updateStackWithMatchRhs
@@ -48,7 +52,7 @@ private partial def isCstMatchPropAux (stack : List Expr) : TranslateEnvT Bool :
         ∧ ∀ i ∈ [1..m], isCstMatchProp t₁ )
 -/
 @[always_inline, inline]
-def isCstMatchProp (p : Expr) : TranslateEnvT Bool := isCstMatchPropAux [p]
+def isCstMatchProp (p : Expr) : TranslateEnvT CstMatchResult := isCstMatchPropAux [p]
 
 /-- Given `f x₁ ... xₙ` return `true` when the following conditions are satisfied:
      -  ∃ i ∈ [1..n], isExplicit xᵢ ∧
@@ -71,10 +75,16 @@ partial def allExplicitParamsAreCtor (f : Expr) (args: Array Expr) (funPropagati
       if i < pInfoSize then
         if p.isExplicit
         then
-          let cstProp ← if funPropagation then isCstMatchProp e else isNormConstructor e
-          if (← pure cstProp <||> isPropFunType p e)
-          then loop (i+1) stop pInfoSize (atLeastOneExplicitCstr || cstProp)
-          else return false
+          if funPropagation then
+            let res ← isCstMatchProp e
+             if (← pure res.result <||> isPropFunType p e)
+             then loop (i+1) stop pInfoSize (atLeastOneExplicitCstr || res.result && res.isMatchITE)
+             else return false
+          else
+             let cstProp ← isNormConstructor e
+             if (← pure cstProp <||> isPropFunType p e)
+             then loop (i+1) stop pInfoSize (atLeastOneExplicitCstr || cstProp)
+             else return false
         else loop (i+1) stop pInfoSize atLeastOneExplicitCstr
       else return atLeastOneExplicitCstr
     else return atLeastOneExplicitCstr
@@ -377,10 +387,12 @@ def constMatchPropagation?
       else if let some r ← isMatchArg idx then return r
       else loop (idx + 1) stop
 
-    allDiscrsAreCstMatch (idx : Nat) (stop : Nat) : TranslateEnvT Bool := do
-      if idx ≥ stop then return true
-      else if !(← isCstMatchProp cargs[idx]!) then return false
-      else allDiscrsAreCstMatch (idx + 1) stop
+    allDiscrsAreCstMatch (idx : Nat) (stop : Nat) (atLeastOneMatchITE := false) : TranslateEnvT Bool := do
+      if idx ≥ stop then return atLeastOneMatchITE
+      else
+        let res ← isCstMatchProp cargs[idx]!
+        if !res.result then return false
+        else allDiscrsAreCstMatch (idx + 1) stop (atLeastOneMatchITE || res.isMatchITE)
 
 
     pushMatchInLambda (f : Expr) (args : Array Expr) (idxDiscr : Nat) (e : Expr) : TranslateEnvT Expr := do

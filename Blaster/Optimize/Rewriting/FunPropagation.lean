@@ -130,30 +130,40 @@ def funPropagation?
   (reorderArgs := false) (resolveArgs := false) : TranslateEnvT (Option OptimizeStack) := do
   match cf with
   | Expr.const n _ =>
-      if skipPropCheck then loop 0 cargs
+      if skipPropCheck then loop 0 cargs.size cargs
       else
         if n == ``Blaster.dite' then return none
         if !(← propagate cf n cargs) then return none
         if reorderArgs
-        then loop 0 (← reorderOperands cf cargs)
-        else loop 0 cargs
+        then loop 0 cargs.size (← reorderOperands cf cargs)
+        else loop 0 cargs.size cargs
   | _ => return none
 
   where
-    loop (idx : Nat) (args : Array Expr) : TranslateEnvT (Option OptimizeStack) := do
-      if idx ≥ args.size then return none
+    hasMatchITEArgs (idx : Nat) (stop : Nat) (args : Array Expr) : TranslateEnvT Bool := do
+      if idx ≥ stop then return false
+      else
+        let x := args[idx]!.getAppFn
+        if isBlasterDiteConst x then return true
+        else if (← isMatcher? x).isSome then return true
+        else hasMatchITEArgs (idx + 1) stop args
+
+    loop (idx : Nat) (stop : Nat) (args : Array Expr) : TranslateEnvT (Option OptimizeStack) := do
+      if idx ≥ stop then return none
       else if let some re ← diteCstProp? cf args idx then return re
       else if let some re ← matchCstProp? cf args idx then return re
-      else loop (idx + 1) args
+      else loop (idx + 1) stop args
 
     @[always_inline, inline]
     propagate (f : Expr) (n : Name) (args : Array Expr) : TranslateEnvT Bool := do
-      if (← isCtorName n) then return true
-      if (← allExplicitParamsAreCtor f args (funPropagation := true)) then return true
-      match n with
-      | ``Eq => if args.size != 3 then return false
-                return isBoolCtor args[1]!
-      | _ => return false
+      if !(← hasMatchITEArgs 0 args.size args) then return false
+      else if (← isCtorName n) then return true
+      else if (← allExplicitParamsAreCtor f args (funPropagation := true)) then return true
+      else
+        match n with
+        | ``Eq => if args.size != 3 then return false
+                  else return isBoolCtor args[1]!
+        | _ => return false
 
     pushFunInDIteExpr
       (f : Expr) (args : Array Expr) (idxField : Nat)
