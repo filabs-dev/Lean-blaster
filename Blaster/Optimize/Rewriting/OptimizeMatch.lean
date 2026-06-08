@@ -22,8 +22,8 @@ private partial def isCstMatchPropAux (stack : List Expr) (isMatchITE : Bool := 
           isCstMatchPropAux ((← extractDependentITEExpr e1) :: (← extractDependentITEExpr e2) :: xs) (isMatchITE := true)
      | none =>
          match p with
-         | Expr.app .. =>
-              match ← isMatcher? p.getAppFn with
+         | Expr.app f (.lam ..) =>
+              match ← isMatcher? f.getAppFn with
               | some mInfo =>
                  -- NOTE: we also need to cater for function as return type,
                  -- i.e., match expression returns a function.

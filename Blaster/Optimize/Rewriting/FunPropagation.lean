@@ -140,13 +140,19 @@ def funPropagation?
   | _ => return none
 
   where
-    hasMatchITEArgs (idx : Nat) (stop : Nat) (args : Array Expr) : TranslateEnvT Bool := do
-      if idx ≥ stop then return false
-      else
-        let x := args[idx]!.getAppFn
-        if isBlasterDiteConst x then return true
-        else if (← isMatcher? x).isSome then return true
-        else hasMatchITEArgs (idx + 1) stop args
+    @[always_inline, inline]
+    hasMatchITEArgs (args : Array Expr) : TranslateEnvT Bool := do
+      let matchCache := (← get).optEnv.memCache.isMatcherCache
+      let rec go (idx : Nat) (stop : Nat) : Bool :=
+        if idx ≥ stop then false
+        else match args[idx]! with
+             | .app f (.lam ..) => -- hack to only consider dite and match
+                  match f.getAppFn with
+                  | Expr.const ``Blaster.dite' _ => true
+                  | Expr.const n _ => if matchCache.contains n then true else go (idx + 1) stop
+                  | _ => go (idx + 1) stop
+             | _ => go (idx + 1) stop
+      return go 0 args.size
 
     loop (idx : Nat) (stop : Nat) (args : Array Expr) : TranslateEnvT (Option OptimizeStack) := do
       if idx ≥ stop then return none
@@ -156,7 +162,7 @@ def funPropagation?
 
     @[always_inline, inline]
     propagate (f : Expr) (n : Name) (args : Array Expr) : TranslateEnvT Bool := do
-      if !(← hasMatchITEArgs 0 args.size args) then return false
+      if !(← hasMatchITEArgs args) then return false
       else if (← isCtorName n) then return true
       else if (← allExplicitParamsAreCtor f args (funPropagation := true)) then return true
       else
