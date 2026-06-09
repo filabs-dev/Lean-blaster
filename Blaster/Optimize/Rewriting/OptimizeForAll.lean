@@ -103,7 +103,7 @@ def hypReduction? (h : Expr) (a : Expr) (b : Expr) (isProp : Bool) : TranslateEn
    match (← inHypMap a hyps) with
    | none => return none
    | some p =>
-       if !containsFVar b h.fvarId!
+       if !containsFVar b h
        then return b
        else return (← replaceShared b (λ h' => do if exprEq h' h then return some p else return none))
  else return none
@@ -135,7 +135,7 @@ def optimizeForall (n : Expr) (t : Expr) (h : HypothesisMap) (b : Expr) (isProp 
   if let some r ← impliesToNeg? t b h then return r
   if let some r ← impliesToTrue? t b h isProp then return r
   if let some r ← hypReduction? n t b isProp then return r
-  if (← (isSortOrInhabited t) <&&> (isPropEnv b) <&&> (pure !containsFVar b n.fvarId!)) then return b
+  if (← (isSortOrInhabited t) <&&> (isPropEnv b) <&&> (pure !containsFVar b n)) then return b
   return imp
 
 end Blaster.Optimize

@@ -238,11 +238,10 @@ def mkLambdaFVarsExpr (xs : Array Expr) (e : Expr) (usedOnly := false) : Transla
 
 
 def mkLambdaFVarExpr (x : Expr) (e : Expr) : TranslateEnvT Expr := do
-  let fv := x.fvarId!
-  if containsFVar e fv then
+  if containsFVar e x then
     mkLambdaFVarsExpr #[x] e
   else
-    let decl ← fv.getEnvDecl
+    let decl ← x.fvarId!.getEnvDecl
     mkLambdaExpr decl.userName decl.binderInfo decl.type e
 
 /--
@@ -261,11 +260,10 @@ def mkForallFVarsExpr (xs : Array Expr) (e : Expr) (usedOnly := false) : Transla
     mkForallExpr decl.userName decl.binderInfo type b
 
 def mkForallFVarExpr (x : Expr) (e : Expr) : TranslateEnvT Expr := do
-  let fv := x.fvarId!
-  if containsFVar e fv then
+  if containsFVar e x then
     mkForallFVarsExpr #[x] e
   else
-    let decl ← fv.getEnvDecl
+    let decl ← x.fvarId!.getEnvDecl
     mkForallExpr decl.userName decl.binderInfo decl.type e
 
 /--

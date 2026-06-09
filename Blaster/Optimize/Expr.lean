@@ -139,7 +139,7 @@ structure stkEntry where
  deriving Inhabited
 
 /-- Return true iff `e` contains a free variable `v`. -/
-@[always_inline, inline] private unsafe def containsFVarImp (e : Expr) (v : FVarId) : Bool :=
+@[always_inline, inline] private unsafe def containsFVarImp (e : Expr) (v : Expr) : Bool :=
   let rec visit (e : Expr) (stk : Array stkEntry) (cache : Std.HashSet PtrExpr) :=
     let skipToNext (xs : Array stkEntry) (cache : Std.HashSet PtrExpr) : Bool :=
       if xs.usize > 0 then
@@ -182,14 +182,14 @@ structure stkEntry where
         | Expr.proj _ _ n =>
             let stk := stk.push ⟨e, e⟩
             visit n stk cache
-        | Expr.fvar fvarId =>
-            if fvarId == v then true
+        | Expr.fvar _ =>
+            if exprEq e v then true
             else continuity stk cache
         | _ => continuity stk cache
-  visit e (Array.emptyWithCapacity e.approxDepth.toNat) (Std.HashSet.emptyWithCapacity)
+  visit e (Array.emptyWithCapacity e.approxDepth.toNat) (Std.HashSet.emptyWithCapacity e.approxDepth.toNat)
 
 @[always_inline, inline]
-def containsFVar (e : Expr) (v : FVarId) : Bool :=
+def containsFVar (e : Expr) (v : Expr) : Bool :=
   if e.hasFVar
   then unsafe containsFVarImp e v
   else false
