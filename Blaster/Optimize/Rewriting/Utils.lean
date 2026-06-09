@@ -606,7 +606,7 @@ def getUnfoldFunDef? (f: Expr) (args: Array Expr) : TranslateEnvT (Option BetaLa
       -- check if reduced application is an instance class function
       let f' := reduced.getAppFn'
       if Expr.isProj f' then
-        match ← getFunBodyAux? f' with -- to avoid MVar cache
+        match ← getFunBody (← instantiateSharedMVars f') with
         | some fbody' =>
            let betaRes' ← betaLambdaEnv fbody' reduced.getAppArgs
            return some { betaRes' with prevMVarIdDecls := betaRes.prevMVarIdDecls ++ betaRes'.prevMVarIdDecls}

@@ -334,29 +334,30 @@ def stackContinuity (stack : List OptimizeStack) (optExpr : Expr) (skipCache := 
       else return none
 
     @[always_inline, inline]
-    resolveMVarsArgs (extra_args : Array Expr) (args : Array Expr) : TranslateEnvT (Array Expr) :=
-      let rec visit (idx : Nat) (stop : Nat) (args : Array Expr) : TranslateEnvT (Array Expr) := do
-         if idx ≥ stop then return args
+    resolveMVarsArgs (extra_args : Array Expr) (args : Array Expr) : TranslateEnvT (Array Expr) := do
+      let mAssignments := (← get).optEnv.mAssignments
+      let rec visit (idx : Nat) (stop : Nat) (args : Array Expr) : Array Expr :=
+         if idx ≥ stop then args
          else
            let e := args[idx]!
            match e with
-           | Expr.mvar _ => visit (idx + 1) stop (args.set! idx (← getMVarValue e))
+           | Expr.mvar _ => visit (idx + 1) stop (args.set! idx (getEnvMVarValue' e mAssignments))
            | _ => visit (idx + 1) stop args
       let rec visit'
           (idx : Nat) (offset : Nat) (stop : Nat)
-          (extra_args : Array Expr) (args : Array Expr) (pargs : Array Expr) : TranslateEnvT (Array Expr) := do
-         if idx ≥ stop then return pargs
+          (extra_args : Array Expr) (args : Array Expr) (pargs : Array Expr) : Array Expr :=
+         if idx ≥ stop then pargs
          else
            let p := if idx < offset then extra_args[idx]! else args[idx - offset]!
            match p with
-           | Expr.mvar _ => visit' (idx + 1) offset stop extra_args args (pargs.push (← getMVarValue p))
+           | Expr.mvar _ => visit' (idx + 1) offset stop extra_args args (pargs.push (getEnvMVarValue' p mAssignments))
            | _ => visit' (idx + 1) offset stop extra_args args (pargs.push p)
       let extra_size := extra_args.size
       if extra_size == 0 then
-        visit 0 args.size args
+        return visit 0 args.size args
       else
         let stop := extra_size + args.size
-        visit' 0 extra_size stop extra_args args (Array.emptyWithCapacity stop)
+        return visit' 0 extra_size stop extra_args args (Array.emptyWithCapacity stop)
 
 
 @[always_inline, inline]
