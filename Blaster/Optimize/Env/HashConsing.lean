@@ -127,10 +127,10 @@ def getMVarValue (mvar : Expr) : TranslateEnvT Expr := do
   | none => getMVarAssignment! mvar
 
 @[always_inline, inline]
-def getEnvMVarValue (mvar : Expr) : TranslateEnvT Expr := do
-  match (← get).optEnv.mAssignments.get? mvar with
-  | some v => return v -- expr in mAssignments already hashcons
-  | none => throwEnvError "getEnvMVarValue: assignment expected for meta variable {reprStr mvar} !!!"
+def getEnvMVarValue! (mvar : Expr) (mAssignments : MVarAssignments) : Expr :=
+  match mAssignments.get? mvar with
+  | some v => v -- expr in mAssignments already hashcons
+  | none => panic! "getEnvMVarValue!: assignment expected for meta variable {reprStr mvar} !!!"
 
 @[always_inline, inline]
 def getEnvMVarValue' (mvar : Expr) (mAssignments : MVarAssignments) : Expr :=

@@ -274,16 +274,16 @@ instance : HAppend (Option MVarIdDecls) (Option MVarIdDecls) (Option MVarIdDecls
 
 
 @[always_inline, inline]
-private unsafe def getMVarDeclsImp (mvars : Array Expr) : TranslateEnvT MVarIdDecls := do
-  let rec loop (idx : USize) (stop : USize) (res : MVarIdDecls) : TranslateEnvT MVarIdDecls := do
-      if idx ≥ stop then return res
+private unsafe def getMVarDeclsImp (mvars : Array Expr) (mAssignments : MVarAssignments) : MVarIdDecls :=
+  let rec loop (idx : USize) (stop : USize) (res : MVarIdDecls) : MVarIdDecls :=
+      if idx ≥ stop then res
       else
          let m := (mvars.uget idx lcProof)
-         loop (idx + 1) stop (res.uset idx ⟨m, ← getEnvMVarValue m⟩ lcProof)
+         loop (idx + 1) stop (res.uset idx ⟨m, getEnvMVarValue! m mAssignments⟩ lcProof)
   loop 0 mvars.usize (Array.replicate mvars.size default)
 
 def getMVarDecls (mvars : Array Expr) : TranslateEnvT MVarIdDecls :=
-  unsafe getMVarDeclsImp mvars
+  return unsafe getMVarDeclsImp mvars (← get).optEnv.mAssignments
 
 /-- If `e` is a lambda expression, than "beta-reduce" it using assigned meta-variables w.r.t. `args` such that:
     - let types ← getLambdaBinderInstantiatedTypes e args
