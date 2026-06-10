@@ -146,9 +146,9 @@ def funPropagation?
       let rec go (idx : Nat) (stop : Nat) : Bool :=
         if idx ≥ stop then false
         else match args[idx]! with
-             | .app f (.lam ..) => -- hack to only consider dite and match
+             | .app (.app (.app (.app (Expr.const ``Blaster.dite' _) _) _) _) _ => true
+             | .app f (.lam ..) => -- hack to only consider match
                   match f.getAppFn with
-                  | Expr.const ``Blaster.dite' _ => true
                   | Expr.const n _ => if matchCache.contains n then true else go (idx + 1) stop
                   | _ => go (idx + 1) stop
              | _ => go (idx + 1) stop
