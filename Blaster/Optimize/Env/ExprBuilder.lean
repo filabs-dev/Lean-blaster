@@ -404,16 +404,24 @@ def _root_.Lean.Expr.updateLetExpr! (e : Expr) (newType : Expr) (newVal : Expr) 
   else mkLetExpr n newType newVal newBody nondep
 
 /--
-`mkAppNWithSetAt f #[a₀, ..., aₙ] i e` constructs the application `f a₀ a₁ aᵢ₋₁ e ... aₙ`.
+`mkAppRangeExprWithSetAt f i j d #[a₀, ..., aₙ] k e` ==> `f aᵢ aₖ₋₁ e aₖ₊₁ ... aⱼ₋₁`.
 -/
 @[always_inline, inline]
-def mkAppNExprWithSetAt (f : Expr) (args : Array Expr) (idx : Nat) (e : Expr) : TranslateEnvT Expr :=
-  go 0 args.size f
+def mkAppRangeExprWithSetAt (f : Expr) (beginIdx endIdx : Nat) (args : Array Expr) (idx : Nat) (e : Expr) : TranslateEnvT Expr :=
+  go beginIdx endIdx f
 where
   go (i : Nat) (stop : Nat) (b : Expr) : TranslateEnvT Expr := do
     if i ≥ stop then return b
     else if i == idx then go (i + 1) stop (← mkAppExpr b e)
     else go (i + 1) stop (← mkAppExpr b args[i]!)
+
+/--
+`mkAppNExprWithSetAt f #[a₀, ..., aₙ] k e` constructs the application `f a₀ a₁ aₖ₋₁ e aₖ₊₁ ... aₙ`.
+-/
+@[always_inline, inline]
+def mkAppNExprWithSetAt (f : Expr) (args : Array Expr) (idx : Nat) (e : Expr) : TranslateEnvT Expr :=
+  mkAppRangeExprWithSetAt f 0 args.size args idx e
+
 
 /-- `mkNatLitExpr n` constructs `Expr.lit (Literal.natVal n)` and cache result. -/
 def mkNatLitExpr (n : Nat) : TranslateEnvT Expr :=

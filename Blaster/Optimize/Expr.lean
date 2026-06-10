@@ -129,6 +129,23 @@ def getAppFnArgsWithExtraRange (e : Expr) (beginIdx endIdx : Nat) (args : Array 
       if i ≥ stop then repArray
       else go (i + 1) stop (offset + 1) (repArray.set! offset args[i]!)
 
+private def getAppArgsAux : Expr → Array Expr → Nat → Array Expr
+  | .app f a, as, i => getAppArgsAux f (as.set! i a) (i-1)
+  | _,       as, _ => as
+
+/-- Given the function's arguments with extra agrs appended -/
+@[inline] def getAppArgsWithExtraRange (e : Expr) (beginIdx endIdx : Nat) (args : Array Expr) : Array Expr :=
+  let dummy := mkSort levelZero
+  let nargs := e.getAppNumArgs
+  let nbSize := nargs + endIdx - beginIdx
+  let repArray := go beginIdx endIdx nargs (Array.replicate nbSize dummy)
+  getAppArgsAux e repArray (nargs-1)
+
+  where
+    go (i : Nat) (stop : Nat) (offset : Nat) (repArray : Array Expr) : Array Expr :=
+      if i ≥ stop then repArray
+      else go (i + 1) stop (offset + 1) (repArray.set! offset args[i]!)
+
 /-- Return `true` if e contains free / bounded variables. -/
 @[always_inline, inline]
 def hasVars (e : Expr) : Bool := e.hasFVar || e.hasLooseBVars
