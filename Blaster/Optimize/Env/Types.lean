@@ -1,10 +1,11 @@
 import Lean
+import Blaster.Data.HashSet
 import Blaster.Optimize.Expr
 import Blaster.Optimize.MatchInfo
 import Blaster.Smt.Term
 import Blaster.Command.Options
 
-open Lean Meta Blaster.Smt Blaster.Options
+open Lean Meta Blaster.Smt Blaster.Options Blaster.Data.HashSet
 
 namespace Blaster.Optimize
 
@@ -101,7 +102,7 @@ instance instBeqEnvName : BEq Name where
     if nameEq x y then true
     else Name.beq x y
 
-abbrev HashConsSet := Std.HashSet SharedExpr
+abbrev HashConsSet := HashSet SharedExpr
 abbrev HypothesisMap := Std.HashMap PtrExpr Lean.Expr
 abbrev RewriteCacheMap := Std.HashMap PtrExpr Lean.Expr
 abbrev NotEqPatterns := Std.HashSet PtrExpr -- an element corresponding to a match pattern
@@ -474,8 +475,8 @@ structure OptimizeEnv where
 instance : Inhabited OptimizeEnv where
   default :=
    let memCache := default
-   let hashConsCache :=
-     List.foldr (fun (c : Expr) s => s.insert c) (Std.HashSet.emptyWithCapacity 4096)
+   let hashConsCache : HashConsSet :=
+     List.foldr (fun (c : Expr) s => s.insert c) (emptyWithCapacity 4096)
      [ memCache.commonExpr.beq
      , memCache.commonExpr.blasterDite
      , memCache.commonExpr.blasterDecide

@@ -82,7 +82,7 @@ private def forallTelescopeAuxAux
     | _ =>
       let type ← instantiateSharedRevRange type 0 fvars.size fvars
       k fvars type
-  process type #[]
+  process type (Array.emptyWithCapacity type.approxDepth.toNat)
 
 @[always_inline, inline]
 private def forallTelescopeAux
@@ -115,7 +115,7 @@ def forallBoundedTelescope (type : Expr) (maxFVars : Nat) (k : Array Expr → Ex
 @[always_inline, inline]
 private def lambdaTelescopeImp
   (e : Expr) (maxFVars? : Option Nat) (k : Array Expr → Expr → TranslateEnvT α) : TranslateEnvT α := do
-  process e #[]
+  process e (Array.emptyWithCapacity e.approxDepth.toNat)
 
 where
   process (e : Expr) (fvars : Array Expr) : TranslateEnvT α := do

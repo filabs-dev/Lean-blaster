@@ -1,7 +1,7 @@
 import Lean
 import Blaster.Optimize.Env.ExprBuilder
 
-open Lean Meta
+open Lean Meta Blaster.Data.HashSet
 
 namespace Blaster.Optimize
 
