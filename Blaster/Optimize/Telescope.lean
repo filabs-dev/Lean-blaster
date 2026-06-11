@@ -49,16 +49,16 @@ structure TelescopeEnv where
 def mkLocalDecl (fvar : Expr) (userName : Name) (type : Expr) (bi : BinderInfo := BinderInfo.default) (kind : LocalDeclKind := .default) : TranslateEnvT Unit := do
   let optClass ← isClassConstraintExpr? type
   modifyOptEnv
-   fun ⟨o1, o2, o3, o4, o5, o6, o7, o8, o9, o10, o11, o12, o13, ⟨⟨fvarIdToDecl, decls, auxDecl⟩, localInsts⟩, o14, o15⟩ =>
+   fun ⟨o1, o2, o3, o4, o5, o6, o7, o8, o9, o10, o11, o12, o13, ⟨⟨fvarIdToDecl, decls, auxDecl⟩, localInsts⟩, o15⟩ =>
       let decl := LocalDecl.cdecl decls.size fvar.fvarId! userName type bi kind
       let fvarIdToDecl := fvarIdToDecl.insert fvar.fvarId! decl
       let decls := decls.push decl
       match optClass with
-      | none => ⟨o1, o2, o3, o4, o5, o6, o7, o8, o9, o10, o11, o12, o13, ⟨⟨fvarIdToDecl, decls, auxDecl⟩, localInsts⟩, o14, o15⟩
+      | none => ⟨o1, o2, o3, o4, o5, o6, o7, o8, o9, o10, o11, o12, o13, ⟨⟨fvarIdToDecl, decls, auxDecl⟩, localInsts⟩, o15⟩
       | some c =>
           if decl.isImplementationDetail then
-            ⟨o1, o2, o3, o4, o5, o6, o7, o8, o9, o10, o11, o12, o13, ⟨⟨fvarIdToDecl, decls, auxDecl⟩, localInsts⟩, o14, o15⟩
-          else ⟨o1, o2, o3, o4, o5, o6, o7, o8, o9, o10, o11, o12, o13, ⟨⟨fvarIdToDecl, decls, auxDecl⟩, localInsts.push ⟨c, fvar⟩⟩, o14, o15⟩
+            ⟨o1, o2, o3, o4, o5, o6, o7, o8, o9, o10, o11, o12, o13, ⟨⟨fvarIdToDecl, decls, auxDecl⟩, localInsts⟩, o15⟩
+          else ⟨o1, o2, o3, o4, o5, o6, o7, o8, o9, o10, o11, o12, o13, ⟨⟨fvarIdToDecl, decls, auxDecl⟩, localInsts.push ⟨c, fvar⟩⟩, o15⟩
 
 
 @[always_inline, inline]

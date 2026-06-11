@@ -3,7 +3,7 @@ import Blaster.Optimize.Rewriting.OptimizeITE
 import Blaster.Optimize.Rewriting.OptimizeProjection
 import Blaster.Optimize.Telescope
 
-open Lean Meta Elab
+open Lean Meta Elab Blaster.Data.HashMap
 
 namespace Blaster.Optimize
 
@@ -68,7 +68,7 @@ def mkHypStackContext
   (oldCache : RewriteCacheMap) : TranslateEnvT (Option HypsStackContext) := do
   if hypMapUpdated then
     modifyOptEnv fun ⟨o1, o2, _, o4, o5, o6, o7, o8, o9, o10, o11, o12, o13, o14, o15⟩ =>
-                     ⟨o1, o2, Std.HashMap.emptyWithCapacity, o4, o5, o6, o7, o8, o9, o10, o11, o12, o13, o14, o15⟩
+                     ⟨o1, o2, HashMap.emptyWithCapacity 1024, o4, o5, o6, o7, o8, o9, o10, o11, o12, o13, o14, o15⟩
     return some ⟨oldHCtx, oldCache⟩
   else return none
 
@@ -86,7 +86,7 @@ def mkMatchStackContext
     return ⟨oldMatchContext, oldEqualityMap, oldLocalCache⟩
   else
     modifyOptEnv fun ⟨o1, o2, _, o4, o5, o6, o7, o8, o9, o10, o11, o12, o13, o14, o15⟩ =>
-                     ⟨o1, o2, Std.HashMap.emptyWithCapacity, o4, o5, o6, o7, o8, o9, o10, o11, o12, o13, o14, o15⟩
+                     ⟨o1, o2, HashMap.emptyWithCapacity 1024, o4, o5, o6, o7, o8, o9, o10, o11, o12, o13, o14, o15⟩
     return ⟨oldMatchContext, oldEqualityMap, oldLocalCache⟩
 
 @[always_inline, inline]

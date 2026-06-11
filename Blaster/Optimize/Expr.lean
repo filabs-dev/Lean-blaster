@@ -1,7 +1,8 @@
 import Lean
+import Blaster.Data.HashSet
 import Blaster.Optimize.Decidable
 
-open Lean Meta Declaration
+open Lean Meta Declaration Blaster.Data.HashSet
 
 namespace Blaster.Optimize
 
@@ -157,8 +158,8 @@ structure stkEntry where
 
 /-- Return true iff `e` contains a free variable `v`. -/
 @[always_inline, inline] private unsafe def containsFVarImp (e : Expr) (v : Expr) : Bool :=
-  let rec visit (e : Expr) (stk : Array stkEntry) (cache : Std.HashSet PtrExpr) :=
-    let skipToNext (xs : Array stkEntry) (cache : Std.HashSet PtrExpr) : Bool :=
+  let rec visit (e : Expr) (stk : Array stkEntry) (cache : HashSet PtrExpr) :=
+    let skipToNext (xs : Array stkEntry) (cache : HashSet PtrExpr) : Bool :=
       if xs.usize > 0 then
         let topIdx := xs.usize - 1
         let res := xs.uget topIdx lcProof
@@ -166,7 +167,7 @@ structure stkEntry where
         let cache := cache.insert res.prev
         visit res.next xs cache
       else false
-    let continuity (xs : Array stkEntry) (cache : Std.HashSet PtrExpr) : Bool :=
+    let continuity (xs : Array stkEntry) (cache : HashSet PtrExpr) : Bool :=
       if xs.usize > 0 then
         let topIdx := xs.usize - 1
         let res := xs.uget topIdx lcProof
@@ -203,7 +204,7 @@ structure stkEntry where
             if exprEq e v then true
             else continuity stk cache
         | _ => continuity stk cache
-  visit e (Array.emptyWithCapacity e.approxDepth.toNat) (Std.HashSet.emptyWithCapacity e.approxDepth.toNat)
+  visit e (Array.emptyWithCapacity e.approxDepth.toNat) (HashSet.emptyWithCapacity e.approxDepth.toNat)
 
 @[always_inline, inline]
 def containsFVar (e : Expr) (v : Expr) : Bool :=

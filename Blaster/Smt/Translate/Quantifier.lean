@@ -2,7 +2,7 @@ import Lean
 import Blaster.Smt.Env
 import Blaster.Optimize.Basic
 
-open Lean Meta Blaster.Optimize
+open Lean Meta Blaster.Optimize Blaster.Data.HashSet
 
 namespace Blaster.Smt
 
@@ -222,7 +222,7 @@ def generateInstType
 -/
 def retrieveGenericArgs (args : Array Expr) : TranslateEnvT (Array Expr) := do
   let mut genericArgs := #[]
-  let mut knownGenParams := (.emptyWithCapacity : Std.HashSet Expr)
+  let mut knownGenParams := (.emptyWithCapacity : HashSet Expr)
   for h : i in [:args.size] do
     let e := args[i]
     if (← isGenericParam e) then
@@ -430,10 +430,10 @@ def withInstantiatedImplicitArgs (t : Expr) (k : Expr → TranslateEnvT α) : Tr
    k t'
 
 /-- Same as withInstantiatedImplicitArgs but also passes the instantiated implicit arguments to k. -/
-def withInstantiatedImplicitArgs' (t : Expr) (k : Std.HashSet PtrExpr → Expr → TranslateEnvT α) : TranslateEnvT α :=
+def withInstantiatedImplicitArgs' (t : Expr) (k : HashSet PtrExpr → Expr → TranslateEnvT α) : TranslateEnvT α :=
  Optimize.forallTelescope t fun fvars body => do
    let mut explicitArgs := #[]
-   let mut implicitArgs : Std.HashSet PtrExpr := Std.HashSet.emptyWithCapacity
+   let mut implicitArgs : HashSet PtrExpr := HashSet.emptyWithCapacity
    for h : i in [:fvars.size] do
      let v := fvars[i]
      let decl ← v.fvarId!.getEnvDecl
@@ -565,7 +565,7 @@ def createPredQualifierAppAux'
       #[removeOutParam funTypes[retIdx]!]
 
     @[always_inline, inline]
-    getLocalPolymorphicTypes (genArgs : Array Expr) (implicits : Std.HashSet PtrExpr) : TranslateEnvT (Array Expr) := do
+    getLocalPolymorphicTypes (genArgs : Array Expr) (implicits : HashSet PtrExpr) : TranslateEnvT (Array Expr) := do
       let mut localArgs := #[]
       for h : i in [:genArgs.size] do
         let v := genArgs[i]

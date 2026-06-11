@@ -4,7 +4,7 @@ import Blaster.Smt.Env
 import Blaster.Smt.Translate.Quantifier
 
 
-open Lean Meta Blaster.Optimize
+open Lean Meta Blaster.Optimize Blaster.Data.HashSet
 
 namespace Blaster.Smt
 
@@ -208,7 +208,7 @@ def translateMatchAux?
     withTranslatePattern hvars $ mkIte lhs rhs mres
 
   where
-    insertFVars (h : Std.HashSet FVarId) (v : Expr) : TranslateEnvT (Std.HashSet FVarId) := do
+    insertFVars (h : HashSet FVarId) (v : Expr) : TranslateEnvT (HashSet FVarId) := do
       match v with
       | Expr.fvar fv =>
           match (← inferTypeEnv v).getAppFn' with

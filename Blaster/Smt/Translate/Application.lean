@@ -6,7 +6,7 @@ import Blaster.Smt.Translate.Match
 import Blaster.Smt.Translate.Quantifier
 
 
-open Lean Meta Blaster.Optimize
+open Lean Meta Blaster.Optimize Blaster.Data.HashSet
 
 namespace Blaster.Smt
 
@@ -16,8 +16,8 @@ def funNameToSmtSymbol (funName : Name) : SmtSymbol :=
 
 
 /-- list of Lean operators expected to be fully applied at translation phase. -/
-def fullyAppliedConst : Std.HashSet Name :=
-  List.foldr (fun c s => s.insert c) Std.HashSet.emptyWithCapacity
+def fullyAppliedConst : HashSet Name :=
+  List.foldr (fun c s => s.insert c) HashSet.emptyWithCapacity
   [ ``And,
     ``Or,
     ``Not,
@@ -1272,7 +1272,7 @@ def translateLambda
  where
    retrieveLocalFVars (b : Expr) : TranslateEnvT (Array Expr) := do
      -- Need to ensure that fvars are unique
-     let (fvars, _) ← updateGenericArgs b #[] Std.HashSet.emptyWithCapacity
+     let (fvars, _) ← updateGenericArgs b #[] HashSet.emptyWithCapacity
      let mut lvars := #[]
      for h : i in [:fvars.size] do
        let p := fvars[i]

@@ -4,7 +4,7 @@ import Blaster.Optimize.Rewriting.NormalizeMatch
 import Blaster.Optimize.Rewriting.OptimizeITE
 import Blaster.Optimize.Telescope
 
-open Lean Meta Elab
+open Lean Meta Elab Blaster.Data.HashSet
 namespace Blaster.Optimize
 
 structure CstMatchResult where
@@ -479,7 +479,7 @@ private def addNotEqPatternInContext (discr : Expr) (pattern : Expr) : Translate
     fun ⟨o1, o2, o3, o4, o5, o6, o7, o8, o9, matchInContext, o11, o12, o13, o14, o15⟩ =>
       match matchInContext.get? discr with
       | none =>
-          let pset : Std.HashSet PtrExpr := Std.HashSet.emptyWithCapacity.insert pattern
+          let pset : HashSet PtrExpr := HashSet.emptyWithCapacity.insert pattern
           ⟨o1, o2, o3, o4, o5, o6, o7, o8, o9, matchInContext.insert discr pset, o11, o12, o13, o14, o15⟩
       | some pset =>
           let pset := pset.insert pattern

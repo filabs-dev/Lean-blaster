@@ -1,12 +1,12 @@
 import Lean
 import Blaster.Optimize.Env.HashConsing
 
-open Lean Meta
+open Lean Meta Blaster.Data.HashMap
 
 namespace Blaster.Optimize
 
 
-abbrev InitMVarsEnvT := StateRefT (Std.HashMap PtrExpr Expr) TranslateEnvT
+abbrev InitMVarsEnvT := StateRefT (HashMap PtrExpr Expr) TranslateEnvT
 
 @[always_inline, inline]
 def saveInitMVar (a : PtrExpr) (b : Expr) : InitMVarsEnvT Expr := do
@@ -82,6 +82,6 @@ private unsafe def instantiateSharedMVarsAux (entry : Sum Expr Expr) (stk : Arra
 @[always_inline, inline]
 def instantiateSharedMVars (e : Expr) : TranslateEnvT Expr :=
   unsafe instantiateSharedMVarsAux (Sum.inl e) (Array.emptyWithCapacity e.approxDepth.toNat) |>.run'
-         (Std.HashMap.emptyWithCapacity e.approxDepth.toNat)
+         (HashMap.emptyWithCapacity e.approxDepth.toNat)
 
 end Blaster.Optimize

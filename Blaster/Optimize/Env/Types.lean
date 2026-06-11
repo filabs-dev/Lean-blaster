@@ -1,11 +1,13 @@
 import Lean
 import Blaster.Data.HashSet
+import Blaster.Data.HashMap
 import Blaster.Optimize.Expr
 import Blaster.Optimize.MatchInfo
 import Blaster.Smt.Term
 import Blaster.Command.Options
 
-open Lean Meta Blaster.Smt Blaster.Options Blaster.Data.HashSet
+open Lean Meta Blaster.Smt Blaster.Options
+open Blaster.Data.HashSet Blaster.Data.HashMap
 
 namespace Blaster.Optimize
 
@@ -103,14 +105,14 @@ instance instBeqEnvName : BEq Name where
     else Name.beq x y
 
 abbrev HashConsSet := HashSet SharedExpr
-abbrev HypothesisMap := Std.HashMap PtrExpr Lean.Expr
-abbrev RewriteCacheMap := Std.HashMap PtrExpr Lean.Expr
-abbrev NotEqPatterns := Std.HashSet PtrExpr -- an element corresponding to a match pattern
-abbrev MatchNotEqPatternMap := Std.HashMap PtrExpr NotEqPatterns  -- with key corresponding to a match discriminator
-abbrev EqualityMap := Std.HashMap PtrExpr Lean.Expr -- with key corresponding to expression to be replaced.
-abbrev BetaLambdaMap := Std.HashMap (PtrExpr × Nat) BetaLambda -- with Nat corresponding to number of args applied to lambda expression.
-abbrev ForallMetaMap := Std.HashMap PtrExpr ForallMeta
-abbrev MVarAssignments := Std.HashMap PtrExpr Lean.Expr
+abbrev HypothesisMap := HashMap PtrExpr Lean.Expr
+abbrev RewriteCacheMap := HashMap PtrExpr Lean.Expr
+abbrev NotEqPatterns := HashSet PtrExpr -- an element corresponding to a match pattern
+abbrev MatchNotEqPatternMap := HashMap PtrExpr NotEqPatterns  -- with key corresponding to a match discriminator
+abbrev EqualityMap := HashMap PtrExpr Lean.Expr -- with key corresponding to expression to be replaced.
+abbrev BetaLambdaMap := HashMap (PtrExpr × Nat) BetaLambda -- with Nat corresponding to number of args applied to lambda expression.
+abbrev ForallMetaMap := HashMap PtrExpr ForallMeta
+abbrev MVarAssignments := HashMap PtrExpr Lean.Expr
 
 /-- Type to keep hypothesis context -/
 structure HypothesisContext where
@@ -134,11 +136,12 @@ structure HypothesisContext where
   -/
   equalityMap : EqualityMap
 
-deriving Repr
+instance : Repr HypothesisMap where
+  reprPrec _ _ := "<HypothesisMap>"
 
 instance : Inhabited HypothesisContext where
-  default := { hypothesisMap := Std.HashMap.emptyWithCapacity 1024,
-               equalityMap := Std.HashMap.emptyWithCapacity 1024
+  default := { hypothesisMap := HashMap.emptyWithCapacity 1024,
+               equalityMap := HashMap.emptyWithCapacity 1024
              }
 
 /-- Type to keep parameter info for a given function -/
@@ -233,46 +236,46 @@ deriving Inhabited, Repr
 /-- Type defining the memoization cache for internally demanding functions. -/
 structure MemoizeEnv where
   /-- Cache memoizing the isRecursiveFun result -/
-  isRecFunCache : Std.HashMap PtrName Bool
+  isRecFunCache : HashMap PtrName Bool
 
   /-- Cache memoizing the isInstance result -/
-  isInstanceCache : Std.HashMap PtrName Bool
+  isInstanceCache : HashMap PtrName Bool
 
   /-- Cache memoizing the isClassConstraint result -/
-  isClassCache : Std.HashMap PtrName Bool
+  isClassCache : HashMap PtrName Bool
 
   /-- Cache memoizing the getMatcherRecInfo? result -/
-  getMatcherCache : Std.HashMap PtrName (Option MatcherRecInfo)
+  getMatcherCache : HashMap PtrName (Option MatcherRecInfo)
 
   /-- Cache memoizing the getConstInfo result -/
-  getConstInfoCache : Std.HashMap PtrName ConstantInfo
+  getConstInfoCache : HashMap PtrName ConstantInfo
 
   /-- Cache memoizing the inferType result -/
-  inferTypeCache : Std.HashMap PtrExpr Lean.Expr
+  inferTypeCache : HashMap PtrExpr Lean.Expr
 
   /-- Cache memoizing MatchInfo -/
-  isMatcherCache : Std.HashMap PtrName MatchInfo
+  isMatcherCache : HashMap PtrName MatchInfo
 
   /-- Cache memoizing isPartialDef -/
-  isPartialCache : Std.HashMap PtrName Bool
+  isPartialCache : HashMap PtrName Bool
 
   /-- Cache memoizing getFunEnvInfo result -/
-  getFunEnvInfoCache : Std.HashMap PtrExpr FunEnvInfo
+  getFunEnvInfoCache : HashMap PtrExpr FunEnvInfo
 
   /-- Cache memoizing getFunBody result -/
-  getFunBodyCache : Std.HashMap PtrExpr (Option Lean.Expr)
+  getFunBodyCache : HashMap PtrExpr (Option Lean.Expr)
 
   /-- Cache memoizing isProp result -/
-  isPropCache : Std.HashMap PtrExpr Bool
+  isPropCache : HashMap PtrExpr Bool
 
   /-- Cache memoizing match to ite normalization -/
-  isMatchToIte : Std.HashMap PtrName Bool
+  isMatchToIte : HashMap PtrName Bool
 
   /-- Cache memoizing isNotFun result -/
-  isNotFunCache : Std.HashMap PtrExpr Bool
+  isNotFunCache : HashMap PtrExpr Bool
 
   /-- Cache memoizing getMatchAlts result -/
-  matchAltsCache : Std.HashMap PtrExpr (Array Expr)
+  matchAltsCache : HashMap PtrExpr (Array Expr)
 
   /-- Cache memoizing betaLambda. -/
   betaLambdaCache : BetaLambdaMap
@@ -284,7 +287,7 @@ structure MemoizeEnv where
   commonExpr : CommonExpr
 
   /-- Cache memoizing genericMatchType result -/
-  genericMatchCache : Std.HashMap PtrExpr GenericMatchResult
+  genericMatchCache : HashMap PtrExpr GenericMatchResult
 
 private def mkCommonExpr : CommonExpr :=
   let le := mkConst ``LE.le [levelZero]
@@ -368,24 +371,24 @@ private def mkCommonExpr : CommonExpr :=
 
 instance : Inhabited MemoizeEnv where
   default :=
-  { isRecFunCache := Std.HashMap.emptyWithCapacity 1024,
-    isInstanceCache := Std.HashMap.emptyWithCapacity 1024,
-    isClassCache := Std.HashMap.emptyWithCapacity 1024,
-    getMatcherCache := Std.HashMap.emptyWithCapacity 123,
-    getConstInfoCache := Std.HashMap.emptyWithCapacity 1024,
-    inferTypeCache := Std.HashMap.emptyWithCapacity 1024,
-    isMatcherCache := Std.HashMap.emptyWithCapacity 1024,
-    isPartialCache := Std.HashMap.emptyWithCapacity 1024,
-    getFunEnvInfoCache := Std.HashMap.emptyWithCapacity 1024,
-    getFunBodyCache := Std.HashMap.emptyWithCapacity 1024,
-    isPropCache := Std.HashMap.emptyWithCapacity 1024,
-    isMatchToIte := Std.HashMap.emptyWithCapacity 123,
-    isNotFunCache := Std.HashMap.emptyWithCapacity 1024,
-    matchAltsCache := Std.HashMap.emptyWithCapacity,
-    betaLambdaCache := Std.HashMap.emptyWithCapacity 1024,
-    forallMetaCache := Std.HashMap.emptyWithCapacity 1024,
-    commonExpr := mkCommonExpr
-    genericMatchCache := Std.HashMap.emptyWithCapacity 123
+  { isRecFunCache := HashMap.emptyWithCapacity 1024,
+    isInstanceCache := HashMap.emptyWithCapacity 1024,
+    isClassCache := HashMap.emptyWithCapacity 1024,
+    getMatcherCache := HashMap.emptyWithCapacity 123,
+    getConstInfoCache := HashMap.emptyWithCapacity 1024,
+    inferTypeCache := HashMap.emptyWithCapacity 1024,
+    isMatcherCache := HashMap.emptyWithCapacity 1024,
+    isPartialCache := HashMap.emptyWithCapacity 1024,
+    getFunEnvInfoCache := HashMap.emptyWithCapacity 1024,
+    getFunBodyCache := HashMap.emptyWithCapacity 1024,
+    isPropCache := HashMap.emptyWithCapacity 1024,
+    isMatchToIte := HashMap.emptyWithCapacity 123,
+    isNotFunCache := HashMap.emptyWithCapacity 1024,
+    matchAltsCache := HashMap.emptyWithCapacity,
+    betaLambdaCache := HashMap.emptyWithCapacity 1024,
+    forallMetaCache := HashMap.emptyWithCapacity 1024,
+    commonExpr := mkCommonExpr,
+    genericMatchCache := HashMap.emptyWithCapacity 123
   }
 
 structure LocalDeclContext where
@@ -412,7 +415,7 @@ structure OptimizeEnv where
   localRewriteCache : RewriteCacheMap
 
   /-- Cache memoizing synthesized instances for Inhabited/LawfulBEq constraint. -/
-  synthInstanceCache : Std.HashMap PtrExpr (Option Lean.Expr)
+  synthInstanceCache : HashMap PtrExpr (Option Lean.Expr)
 
   /-- Cache memoizing type for a match application of the form
        `f.match.n [p₁, ..., pₙ, d₁, ..., dₖ,, pa₍₁₎₍₁₎ → .. → pa₍₁₎₍ₖ₎ → rhs₁, ..., pa₍ₘ₎₍₁₎ → .. → pa₍ₘ₎₍ₖ₎ → rhsₘ]`, s.t.:
@@ -420,7 +423,7 @@ structure OptimizeEnv where
       where, `p₁, ..., pₙ` correspond to the arguments instantiating polymorphic params.
       This is used to determine equivalence between match functions (see function `structEqMatch?`).
   -/
-  matchCache: Std.HashMap PtrExpr Lean.Expr
+  matchCache: HashMap PtrExpr Lean.Expr
 
   /-- Cache memoizing instances of recursive functions.
       An entry in this map is expected to be of the form `f x₁ ... xₙ := fdef`,
@@ -429,18 +432,18 @@ structure OptimizeEnv where
         - fdef: correspond to the recursive function body.
       TODO: UPDATE SPEC
   -/
-  recFunInstCache : Std.HashMap PtrExpr Lean.Expr
+  recFunInstCache : HashMap PtrExpr Lean.Expr
 
   /-- Cache keeping track of visited recursive function.
       Note that we here keep track of each instantiated polymorphic function.
   -/
-  recFunCache: Std.HashSet PtrExpr
+  recFunCache : HashSet PtrExpr
 
   /-- Map to keep the normalized definition for each recursive function,
       which is also used to determine structural equivalence between functions
       (see function `storeRecFunDef`).
   -/
-  recFunMap: Std.HashMap PtrExpr Lean.Expr
+  recFunMap : HashMap PtrExpr Lean.Expr
 
   /-- Hypothesis context that is populated whether an implication or ite is encountered.
       The context is used only when optimization the implication's body or the then/else term of an ite.
@@ -476,7 +479,7 @@ instance : Inhabited OptimizeEnv where
   default :=
    let memCache := default
    let hashConsCache : HashConsSet :=
-     List.foldr (fun (c : Expr) s => s.insert c) (emptyWithCapacity 4096)
+     List.foldr (fun (c : Expr) s => s.insert c) (HashSet.emptyWithCapacity 4096)
      [ memCache.commonExpr.beq
      , memCache.commonExpr.blasterDite
      , memCache.commonExpr.blasterDecide
@@ -542,20 +545,20 @@ instance : Inhabited OptimizeEnv where
      , memCache.commonExpr.trueIntro
      ]
    { hashConsCache,
-     globalRewriteCache := Std.HashMap.emptyWithCapacity 2048,
-     localRewriteCache := Std.HashMap.emptyWithCapacity,
-     synthInstanceCache := Std.HashMap.emptyWithCapacity,
-     matchCache := Std.HashMap.emptyWithCapacity,
-     recFunInstCache := Std.HashMap.emptyWithCapacity,
-     recFunCache := Std.HashSet.emptyWithCapacity,
-     recFunMap := Std.HashMap.emptyWithCapacity,
+     globalRewriteCache := HashMap.emptyWithCapacity 2048,
+     localRewriteCache := HashMap.emptyWithCapacity,
+     synthInstanceCache := HashMap.emptyWithCapacity,
+     matchCache := HashMap.emptyWithCapacity,
+     recFunInstCache := HashMap.emptyWithCapacity,
+     recFunCache := HashSet.emptyWithCapacity,
+     recFunMap := HashMap.emptyWithCapacity,
      hypothesisContext := default,
-     matchInContext := Std.HashMap.emptyWithCapacity,
+     matchInContext := HashMap.emptyWithCapacity,
      memCache,
      options := default,
      restart := false,
      ctx := default,
-     mAssignments := Std.HashMap.emptyWithCapacity 1024
+     mAssignments := HashMap.emptyWithCapacity 1024
    }
 
 
@@ -563,17 +566,17 @@ structure TranslateOptions where
   /-- Cache keeping track of ArrowTN already declared in Smt instance,
       with `N` corresponding to the function arity.
   -/
-  arrowTypeArities : Std.HashMap Nat SmtSymbol
+  arrowTypeArities : HashMap Nat SmtSymbol
 
   /-- Set keeping track of all variables in matched terms, including named patterns.
       This set is provided only when translating matched terms and match rhs.
   -/
-  inPatternMatching : Std.HashSet FVarId
+  inPatternMatching : HashSet FVarId
 
   /-- Map keeping track of axioms not of type Prop or opaque variables, encountered during translation.
       This set is used mainly to avoid multiple global declaration in the Smt instance.
   -/
-  axiomMap : Std.HashMap Name SmtSymbol
+  axiomMap : HashMap Name SmtSymbol
 
 instance : Inhabited TranslateOptions where
   default := {arrowTypeArities := .emptyWithCapacity,
@@ -583,13 +586,13 @@ instance : Inhabited TranslateOptions where
 
 abbrev TopLevelVars := Array (List (SmtSymbol × Lean.Name))
 
-abbrev ConversionFunCache := Std.HashMap (SortExpr × SortExpr) SmtSymbol
-abbrev AbstractTypeCache := Std.HashMap PtrExpr SmtSymbol
+abbrev ConversionFunCache := HashMap (SortExpr × SortExpr) SmtSymbol
+abbrev AbstractTypeCache := HashMap PtrExpr SmtSymbol
 
 /-- Type defining the environment used when translating to Smt-Lib. -/
 structure SmtEnv where
   /-- Cache memoizing the translation to Smt-Lib term. -/
-  translateCache : Std.HashMap PtrExpr SmtTerm
+  translateCache : HashMap PtrExpr SmtTerm
 
   /-- Smt-Lib commands emitted to the backend solver. -/
   smtCommands : Array SmtCommand
@@ -598,7 +601,7 @@ structure SmtEnv where
   smtProc : Option (IO.Process.Child ⟨.piped, .piped, .piped⟩)
 
   /-- Cache keeping track of visited inductive datatype during translation. -/
-  indTypeVisited : Std.HashSet Lean.Name
+  indTypeVisited : HashSet Lean.Name
 
   /-- Map to keep inductive datatype instances and quantified functions
       that has already been translated.
@@ -625,7 +628,7 @@ structure SmtEnv where
            with n corresponding to a unique smt symbol name.
      See note on `IndTypeDeclaration`.
   -/
-  indTypeInstCache : Std.HashMap PtrExpr IndTypeDeclaration
+  indTypeInstCache : HashMap PtrExpr IndTypeDeclaration
 
   /-- Cache keeping track of opaque functions, recursive function instances as well as undefined class functions
       that have already been translated.
@@ -637,17 +640,17 @@ structure SmtEnv where
           for each recursive function or undefined class function instances.
       TODO: UPDATE SPEC
   -/
-  funInstCache : Std.HashMap PtrExpr SmtQualifiedIdent
+  funInstCache : HashMap PtrExpr SmtQualifiedIdent
 
   /-- Hash keeping track of all translated fvars. (see function fvarIdToSmtSymbol)  -/
-  fvarsCache : Std.HashMap FVarId Nat
+  fvarsCache : HashMap FVarId Nat
 
   /-- Hash keeping track of quantified fvars. This is essential
       to detect globally declared variables.
       The bool flag is set to `true` for globally declared variables or
       for top level forall quantifiers.
   -/
-  quantifiedFVars : Std.HashMap FVarId Bool
+  quantifiedFVars : HashMap FVarId Bool
 
   /-- Array list keeping track of globally declared variables and the ones in
       the top level forall quantifier.
@@ -658,7 +661,7 @@ structure SmtEnv where
   topLevelVars : TopLevelVars
 
   /-- Cache memoizing the string representation for an Smt Symbol -/
-  symbolStrCache : Std.HashMap SmtSymbol String
+  symbolStrCache : HashMap SmtSymbol String
 
   /-- Hash Map keeping the FunEnvInfo for functions defined as Ctor arguments
       An entry in this Map will correspond to
@@ -677,7 +680,7 @@ structure SmtEnv where
         - {ctor} = Tests.Uplc.Onchain.Ratio.mk
         - {idx} ∈ [1, 2]
   -/
-  funCtorCache : Std.HashMap Name FunEnvInfo
+  funCtorCache : HashMap Name FunEnvInfo
 
   /-- Hash Map keeping track of declared smt conversion functions
       from polymorphic to concrete datatype instances and vice-versa.
@@ -692,19 +695,19 @@ structure SmtEnv where
 
 instance : Inhabited SmtEnv where
   default :=
-   { translateCache := Std.HashMap.emptyWithCapacity,
+   { translateCache := HashMap.emptyWithCapacity,
      smtCommands := Array.mkEmpty 1023,
      smtProc := default,
-     indTypeVisited := Std.HashSet.emptyWithCapacity,
-     indTypeInstCache := Std.HashMap.emptyWithCapacity,
-     funInstCache := Std.HashMap.emptyWithCapacity,
-     fvarsCache := Std.HashMap.emptyWithCapacity,
-     quantifiedFVars := Std.HashMap.emptyWithCapacity,
+     indTypeVisited := HashSet.emptyWithCapacity,
+     indTypeInstCache := HashMap.emptyWithCapacity,
+     funInstCache := HashMap.emptyWithCapacity,
+     fvarsCache := HashMap.emptyWithCapacity,
+     quantifiedFVars := HashMap.emptyWithCapacity,
      topLevelVars := Array.mkEmpty 3,
-     symbolStrCache := Std.HashMap.emptyWithCapacity,
-     funCtorCache := Std.HashMap.emptyWithCapacity,
-     coerceCache := Std.HashMap.emptyWithCapacity,
-     abstractTypeCache := Std.HashMap.emptyWithCapacity,
+     symbolStrCache := HashMap.emptyWithCapacity,
+     funCtorCache := HashMap.emptyWithCapacity,
+     coerceCache := HashMap.emptyWithCapacity,
+     abstractTypeCache := HashMap.emptyWithCapacity,
      options := default
    }
 
@@ -788,29 +791,29 @@ def updateGlobalRewriteCache (a : Expr) (b : Expr) : TranslateEnvT Unit := do
 def updateLocalRewriteCache (a : Expr) (b : Expr) : TranslateEnvT Unit :=
   modifyOptEnv
     fun ⟨o1, o2, localRewriteCache, o4, o5, o6, o7, o8, o9, o10, o11, o12, o13, o14, o15⟩ =>
-      ⟨o1, o2, localRewriteCache.insert a b|>.insertIfNew b b, o4, o5, o6, o7, o8, o9, o10, o11, o12, o13, o14, o15⟩
+        ⟨o1, o2, localRewriteCache.insert a b|>.insertIfNew b b, o4, o5, o6, o7, o8, o9, o10, o11, o12, o13, o14, o15⟩
 
 
 /-- Update synthesize decidable instance cache with `a := b`. -/
 @[always_inline, inline]
 def updateSynthCache (a : Expr) (b : Option Expr) : TranslateEnvT Unit :=
-  modifyOptEnv fun ⟨o1, o2, o3, synthInstanceCache, o4, o5, o6, o7, o8, o9, o10, o11, o12, o13, o14, o15⟩ =>
-                   ⟨o1, o2, o3, synthInstanceCache.insert a b, o4, o5, o6, o7, o8, o9, o10, o11, o12, o13, o14, o15⟩
+  modifyOptEnv fun ⟨o1, o2, o3, synthInstanceCache, o5, o6, o7, o8, o9, o10, o11, o12, o13, o14, o15⟩ =>
+                   ⟨o1, o2, o3, synthInstanceCache.insert a b, o5, o6, o7, o8, o9, o10, o11, o12, o13, o14, o15⟩
 
 @[always_inline, inline]
 def updateHypothesis (h : HypothesisContext) (localCache : RewriteCacheMap) : TranslateEnvT Unit :=
-  modifyOptEnv fun ⟨o1, o2, _, o3, o4, o5, o6, o7, _, o9, o10, o11, o12, o13, o14, o15⟩ =>
-                   ⟨o1, o2, localCache, o3, o4, o5, o6, o7, h, o9, o10, o11, o12, o13, o14, o15⟩
+  modifyOptEnv fun ⟨o1, o2, _, o4, o5, o6, o7, o8, _, o10, o11, o12, o13, o14, o15⟩ =>
+                   ⟨o1, o2, localCache, o4, o5, o6, o7, o8, h, o10, o11, o12, o13, o14, o15⟩
 
 @[always_inline, inline]
 def updateEqualityMap (lhs : Expr) (rhs : Expr) : TranslateEnvT Unit :=
-  modifyOptEnv fun ⟨o1, o2, o3, o4, o5, o6, o7, o8, ⟨hypothesisMap, equalityMap⟩, o9, o10, o11, o12, o13, o14, o15⟩ =>
-                   ⟨o1, o2, o3, o4, o5, o6, o7, o8, ⟨hypothesisMap, equalityMap.insert lhs rhs⟩, o9, o10, o11, o12, o13, o14, o15⟩
+  modifyOptEnv fun ⟨o1, o2, o3, o4, o5, o6, o7, o8, ⟨hypothesisMap, equalityMap⟩, o10, o11, o12, o13, o14, o15⟩ =>
+                   ⟨o1, o2, o3, o4, o5, o6, o7, o8, ⟨hypothesisMap, equalityMap.insert lhs rhs⟩, o10, o11, o12, o13, o14, o15⟩
 
 @[always_inline, inline]
 def updateLocalContext (h : LocalDeclContext) : TranslateEnvT Unit :=
-  modifyOptEnv fun ⟨o1, o2, o3, o4, o5, o6, o7, o8, o9, o10, o11, o12, o13, _, o14, o15⟩ =>
-                   ⟨o1, o2, o3, o4, o5, o6, o7, o8, o9, o10, o11, o12, o13, h, o14, o15⟩
+  modifyOptEnv fun ⟨o1, o2, o3, o4, o5, o6, o7, o8, o9, o10, o11, o12, o13, _, o15⟩ =>
+                   ⟨o1, o2, o3, o4, o5, o6, o7, o8, o9, o10, o11, o12, o13, h, o15⟩
 
 @[always_inline, inline]
 def assignMVar (mvar : Expr) (val : Expr) : TranslateEnvT Unit :=

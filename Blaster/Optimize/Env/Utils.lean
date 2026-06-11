@@ -6,7 +6,7 @@ import Blaster.Optimize.Env.Replace
 import Blaster.Optimize.Env.SynthInstance
 import Blaster.Optimize.Opaque
 
-open Lean Meta
+open Lean Meta Blaster.Data.HashSet
 
 namespace Blaster.Optimize
 
@@ -32,7 +32,7 @@ def isCtorExpr (e : Expr) : TranslateEnvT Bool := do
  | _ => return false
 
 /-- set optimize option `inPatternMatchin` to `h`. -/
-def setInPatternMatching (h : Std.HashSet FVarId) : TranslateEnvT Unit := do
+def setInPatternMatching (h : HashSet FVarId) : TranslateEnvT Unit := do
   modify (fun env => {env with smtEnv.options.inPatternMatching := h })
 
 /-- Perform the following actions:
@@ -42,7 +42,7 @@ def setInPatternMatching (h : Std.HashSet FVarId) : TranslateEnvT Unit := do
      - set `inPatternMatching` to s
 -/
 @[always_inline, inline]
-def withTranslatePattern (h : Std.HashSet FVarId) (f: TranslateEnvT α) : TranslateEnvT α := do
+def withTranslatePattern (h : HashSet FVarId) (f: TranslateEnvT α) : TranslateEnvT α := do
   let s := (← get).smtEnv.options.inPatternMatching
   setInPatternMatching (s.union h)
   let t ← f
@@ -504,7 +504,7 @@ partial def isGenericParam (e : Expr) : TranslateEnvT Bool := do
 /-- Helper function for `retrieveGenericFVars` and `retrieveGenericArgs` --/
 def updateGenericArgs
   (e : Expr) (gargs : Array Expr)
-  (pset : Std.HashSet Expr) : TranslateEnvT (Array Expr × Std.HashSet Expr) := do
+  (pset : HashSet Expr) : TranslateEnvT (Array Expr × HashSet Expr) := do
  let fvars ← getFVarsInExpr e
  let mut gargs := gargs
  let mut pset := pset
@@ -521,7 +521,7 @@ def updateGenericArgs
 -/
 def retrieveGenericFVars (params : ImplicitParameters) : TranslateEnvT (Array Expr) := do
   let mut genericArgs := #[]
-  let mut knownGenParams := (.emptyWithCapacity : Std.HashSet Expr)
+  let mut knownGenParams := (.emptyWithCapacity : HashSet Expr)
   for h : i in [:params.size] do
     let e := params[i]
     if e.isGeneric then

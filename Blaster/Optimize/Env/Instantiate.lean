@@ -1,11 +1,11 @@
 import Lean
 import Blaster.Optimize.Env.HashConsing
 
-open Lean Meta
+open Lean Meta Blaster.Data.HashMap
 
 namespace Blaster.Optimize
 
-abbrev InstantiateEnvT := StateRefT (Std.HashMap (PtrExpr × USize) Expr) TranslateEnvT
+abbrev InstantiateEnvT := StateRefT (HashMap (PtrExpr × USize) Expr) TranslateEnvT
 
 inductive InstantiateStack where
   | WaitAppFun (e a : Expr) (offset : USize)
@@ -119,7 +119,7 @@ def instantiateSharedRevRange (e : Expr) (beginIdx endIdx : Nat) (subst : Array 
   if _ : endIdx > subst.size then unreachable! else
   let s := beginIdx.toUSize
   let n := endIdx.toUSize - s
-  unsafe instantiateSharedRevRangeAux e 0 s n subst |>.run' (Std.HashMap.emptyWithCapacity e.approxDepth.toNat)
+  unsafe instantiateSharedRevRangeAux e 0 s n subst |>.run' (HashMap.emptyWithCapacity e.approxDepth.toNat)
 
 
 @[always_inline, inline]

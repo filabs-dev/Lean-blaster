@@ -1,11 +1,11 @@
 import Lean
 import Blaster.Optimize.Env.HashConsing
 
-open Lean Meta
+open Lean Meta Blaster.Data.HashMap
 
 namespace Blaster.Optimize
 
-abbrev ReplaceEnvT := StateRefT (Std.HashMap PtrExpr Expr) TranslateEnvT
+abbrev ReplaceEnvT := StateRefT (HashMap PtrExpr Expr) TranslateEnvT
 
 @[always_inline, inline]
 def saveReplace (key : PtrExpr) (r : Expr) : ReplaceEnvT Expr := do
@@ -90,6 +90,6 @@ Similar to `replace` but assume the input is maximally shared and ensure
 that the result is also maximally shared.
 -/
 def replaceShared (e : Expr) (fn : Expr → TranslateEnvT (Option Expr)) : TranslateEnvT Expr :=
-  unsafe replaceSharedAux e fn |>.run' (Std.HashMap.emptyWithCapacity e.approxDepth.toNat)
+  unsafe replaceSharedAux e fn |>.run' (HashMap.emptyWithCapacity e.approxDepth.toNat)
 
 end Blaster.Optimize

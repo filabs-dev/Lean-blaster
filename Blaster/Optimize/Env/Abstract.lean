@@ -1,7 +1,7 @@
 import Lean
 import Blaster.Optimize.Env.Instantiate
 
-open Lean Meta
+open Lean Meta Blaster.Data.HashSet Blaster.Data.HashMap
 
 namespace Blaster.Optimize
 
@@ -101,7 +101,7 @@ Aassume the input is maximally shared and ensure that the result is also maximal
 def abstractFVarsRange (e : Expr) (endIdx : Nat) (xs : Array Expr) : TranslateEnvT Expr :=
   if !e.hasFVar then return e
   else if endIdx < xs.size then
-    unsafe abstractFVarsAux e endIdx.toUSize xs |>.run' (Std.HashMap.emptyWithCapacity e.approxDepth.toNat)
+    unsafe abstractFVarsAux e endIdx.toUSize xs |>.run' (HashMap.emptyWithCapacity e.approxDepth.toNat)
   else return e
 
 /--
@@ -111,8 +111,8 @@ It is an abbreviation for `abstractFVarsRange e 0 xs`.
 abbrev abstractFVars (e : Expr) (xs : Array Expr) : TranslateEnvT Expr := abstractFVarsRange e (xs.size - 1)  xs
 
 structure FVarsEnv where
-  visited : Std.HashSet PtrExpr
-  fvars : Std.HashSet PtrExpr
+  visited : HashSet PtrExpr
+  fvars : HashSet PtrExpr
 
 instance : Inhabited FVarsEnv where
   default := ⟨{},{}⟩
@@ -130,8 +130,8 @@ def visitedFVar (e : PtrExpr) : FVarsEnvT Unit := do
 
 
 @[always_inline, inline]
-private unsafe def fVarsInExprAux (e : Expr) : TranslateEnvT (Std.HashSet PtrExpr) := do
- let rec go (entry : Option Expr) (stk : Array HashConsStack) : FVarsEnvT (Std.HashSet PtrExpr) := do
+private unsafe def fVarsInExprAux (e : Expr) : TranslateEnvT (HashSet PtrExpr) := do
+ let rec go (entry : Option Expr) (stk : Array HashConsStack) : FVarsEnvT (HashSet PtrExpr) := do
   match entry with
   | none =>
       if stk.usize > 0 then
@@ -199,11 +199,11 @@ private unsafe def fVarsInExprAux (e : Expr) : TranslateEnvT (Std.HashSet PtrExp
         else
           visitedExpr e
           go none stk
- go (some e) (Array.emptyWithCapacity e.approxDepth.toNat)|>.run' ⟨Std.HashSet.emptyWithCapacity e.approxDepth.toNat, {}⟩
+ go (some e) (Array.emptyWithCapacity e.approxDepth.toNat)|>.run' ⟨HashSet.emptyWithCapacity e.approxDepth.toNat, {}⟩
 
 /-- Return all fvar expressions in `e`. Assume input is maximally shared. -/
 @[always_inline, inline]
-def fVarsInExpr (e : Expr) : TranslateEnvT (Std.HashSet PtrExpr) :=
+def fVarsInExpr (e : Expr) : TranslateEnvT (HashSet PtrExpr) :=
   unsafe fVarsInExprAux e
 
 @[always_inline, inline]
