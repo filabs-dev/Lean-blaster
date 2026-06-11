@@ -654,15 +654,12 @@ partial def unifyAndUpdateEqMap (lhs : Expr) (rhs : Expr) (updatedCtx : Bool) : 
                   match stk with
                   | [] => return updatedCtx
                   | (lhs', rhs') :: xs => visit lhs' rhs' xs updatedCtx
-
-          | Expr.fvar _ | Expr.forallE .. =>
-               -- case when rhs is an expression
-               updateEqualityMap rhs (← removeNamedPatternExpr lhs)
-               match stk with
-               | [] => return true
-               | (lhs', rhs') :: xs => visit lhs' rhs' xs true
-
-          | _ => return updatedCtx -- unreachable -- at this stage discr cannot be an mvar/let.
+          | _ =>
+             -- case when rhs is an expression
+             updateEqualityMap rhs (← removeNamedPatternExpr lhs)
+             match stk with
+             | [] => return true
+             | (lhs', rhs') :: xs => visit lhs' rhs' xs true
 
     | _ => return updatedCtx -- unreachable: only const, app, fvar and lit expected as pattern match
   visit lhs rhs [] updatedCtx
