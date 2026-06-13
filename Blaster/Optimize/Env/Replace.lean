@@ -9,11 +9,11 @@ abbrev ReplaceEnvT := StateRefT (HashMap PtrExpr Expr) TranslateEnvT
 
 @[always_inline, inline]
 def saveReplace (key : PtrExpr) (r : Expr) : ReplaceEnvT Expr := do
-  modify fun cache => cache.insert key r
+  modify fun cache => cache.insert key r|>.insert r r
   return r
 
 @[always_inline, inline]
-private unsafe def replaceSharedAux (e : Expr) (fn : Expr → TranslateEnvT (Option Expr)) : ReplaceEnvT Expr := do
+private unsafe def replaceSharedAux (e : Expr) (fn : Expr → TranslateEnvT (Option Expr)) (resolveMVars := false) : ReplaceEnvT Expr := do
  let rec @[specialize] go (entry : Sum Expr Expr) (stk : Array HashConsStack) : ReplaceEnvT Expr := do
   match entry with
   | Sum.inr r =>
@@ -63,7 +63,12 @@ private unsafe def replaceSharedAux (e : Expr) (fn : Expr → TranslateEnvT (Opt
             go (Sum.inr (← saveReplace e r')) stk
           else
            match e with
-           | .bvar .. | .mvar .. | .const .. | .fvar .. | .sort .. | .lit .. =>
+           | .mvar .. =>
+               if resolveMVars then
+                 let r ← getMVarValue e
+                 go (Sum.inl r) stk
+               else go (Sum.inr e) stk
+           | .bvar .. | .const .. | .fvar .. | .sort .. | .lit .. =>
                 go (Sum.inr e) stk
            | .app f a =>
                 let stk := stk.push (.WaitAppFun e a)
@@ -86,10 +91,10 @@ private unsafe def replaceSharedAux (e : Expr) (fn : Expr → TranslateEnvT (Opt
  go (Sum.inl e) (Array.emptyWithCapacity e.approxDepth.toNat)
 
 /--
-Similar to `replace` but assume the input is maximally shared and ensure
-that the result is also maximally shared.
+Similar to `replace` but assume the input is maximally shared and ensure that the result is also maximally shared.
+When flag `resolveMVars` is set resolve mvars with their assignment.
 -/
-def replaceShared (e : Expr) (fn : Expr → TranslateEnvT (Option Expr)) : TranslateEnvT Expr :=
-  unsafe replaceSharedAux e fn |>.run' (HashMap.emptyWithCapacity e.approxDepth.toNat)
+def replaceShared (e : Expr) (fn : Expr → TranslateEnvT (Option Expr)) (resolveMVars := false) : TranslateEnvT Expr :=
+  unsafe replaceSharedAux e fn resolveMVars |>.run' (HashMap.emptyWithCapacity e.approxDepth.toNat)
 
 end Blaster.Optimize

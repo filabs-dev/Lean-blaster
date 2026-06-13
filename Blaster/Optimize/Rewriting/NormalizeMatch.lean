@@ -373,7 +373,7 @@ def normMatchExprAux?
        let pattern' ← removeNamedPatternExpr pattern
        if (← isCtorExpr discr.getAppFn') || pattern'.isFVar
        then return rhs
-       else replaceShared rhs (λ a => do if exprEq a discr then return pattern' else return none)
+       else replaceShared rhs (λ a => do if exprEq a discr then return pattern' else return none) (resolveMVars := true)
      else return rhs
 
    mkRhs (discrs : Array Expr) (lhs : Array Expr) (rhs : Expr) (lastPattern := false) : TranslateEnvT Expr := do
