@@ -271,11 +271,23 @@ def isBoolValue? (e : Expr) : Option Bool :=
 /-- Return `true` only when `e` is a `Bool` literal`.
     Otherwise `false`
 -/
+@[always_inline, inline]
 def isBoolCtor (e : Expr) : Bool :=
  match e with
  | Expr.const ``true _
  | Expr.const ``false _ => true
  | _ => false
+
+/-- Return `true` only when `e` is a `Prop` literal`.
+    Otherwise `false`
+-/
+@[always_inline, inline]
+def isPropCtor (e : Expr) : Bool :=
+ match e with
+ | Expr.const ``True _
+ | Expr.const ``False _ => true
+ | _ => false
+
 
 /-- Determine if `e` is an boolean `==` expression and return its corresponding arguments.
     Otherwise return `none`.

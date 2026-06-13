@@ -7,6 +7,19 @@ import Blaster.Optimize.Telescope
 open Lean Meta Elab Blaster.Data.HashSet
 namespace Blaster.Optimize
 
+/-- Given,
+     - `t := λ β₁ => ... => βₘ => ∀ α₁ → ∀ α₂ → ... → αₙ` corresponding to a match expression
+        returning functions as rhs; and
+     - `nbArgs ∈ [0..n]` corresponding to the number of extra arguments applied to the match expression; and
+     - α'₁, ..., α'ₘ := [ αᵢ | i ∈ [nbArgs, n] ]
+    Return:
+      - ∀ α'₁ → ∀ α'₂ → ... → α'ₘ
+    Note that the returned type will correspond to αₙ when nbArgs = n.
+-/
+def getAppliedMatchType (t : Expr) (nbArgs : Nat) : Expr :=
+  (getLambdaBody t).getForallBodyMaxDepth nbArgs
+
+
 structure CstMatchResult where
   result : Bool
   isMatchITE : Bool
@@ -397,15 +410,17 @@ def constMatchPropagation?
 
     pushMatchInLambda (f : Expr) (args : Array Expr) (idxDiscr : Nat) (e : Expr) : TranslateEnvT Expr := do
        -- NOTE: we can safely telescope as allDiscrsAreCstMatch guarantees match/ite are not functions
+       -- NOTE: we also push the extra arguments applied to the pushed match inside.
        lambdaTelescope e fun fvars body => do
-         mkLambdaFVarsExpr fvars (← mkAppRangeExprWithSetAt f 0 mInfo.arity args idxDiscr body)
+         mkLambdaFVarsExpr fvars (← mkAppRangeExprWithSetAt f 0 args.size args idxDiscr body)
 
     pushMatchInDIteExpr (f : Expr) (args : Array Expr) (idxDiscr : Nat) (e : Expr) : TranslateEnvT Expr := do
+      -- NOTE: we also push the extra arguments applied to the pushed match inside.
       match e with
       | Expr.lam n t body bi =>
            if body.hasLooseBVars
            then pushMatchInLambda f args idxDiscr e
-           else mkLambdaExpr n bi t (← mkAppRangeExprWithSetAt f 0 mInfo.arity args idxDiscr body)
+           else mkLambdaExpr n bi t (← mkAppRangeExprWithSetAt f 0 args.size args idxDiscr body)
       | _ => throwEnvError "pushMatchInDIteExpr: lambda term expected !!!"
 
     @[always_inline, inline]
@@ -413,15 +428,13 @@ def constMatchPropagation?
       if let some (_psort, pcond, e1, e2) := dite'? cargs[idx]! then
         -- NOTE: we also need to set the sort type for the pulled dite to meet
         -- the return type of the embedded match
-        let retType := getLambdaBody cargs[mInfo.getFirstDiscrPos - 1]!
+        -- NOTE: extra arguments are push within the ite expression.
+        let retType := getAppliedMatchType cargs[mInfo.getFirstDiscrPos - 1]! (cargs.size - mInfo.arity)
         let e1' ← pushMatchInDIteExpr cm cargs idx e1
         let e2' ← pushMatchInDIteExpr cm cargs idx e2
         let dite_op ← mkBlasterDIteOp
         let pInfo ← getFunEnvInfo dite_op
         let dite_args := #[retType, pcond, e1', e2']
-        -- NOTE: we also need to cater for function as return type,
-        -- i.e., match expression returns a function. Hence, extra arguments are now applied to dite.
-        let dite_args := if mInfo.arity < cargs.size then dite_args ++ cargs.extract mInfo.arity cargs.size else dite_args
         if resolveArgs
         then return some (.AppOptimizeImplicitArgs dite_op dite_args 0 0 4 pInfo)
         else
@@ -434,14 +447,14 @@ def constMatchPropagation?
     isMatchArg (idx : Nat) : TranslateEnvT (Option OptimizeStack) := do
       if let some argInfo ← isMatcher? cargs[idx]!.getAppFn then
         -- NOTE: we also need to cater for function as return type,
-        -- i.e., match expression returns a function. Hence, extra arguments are now applied to pulled match.
-        let mut pargs := getAppArgsWithExtraRange cargs[idx]! mInfo.arity cargs.size cargs
+        -- i.e., match expression returns a function. Hence, extra arguments are push within the pushed match
+        let mut pargs := cargs[idx]!.getAppArgs
         for i in [argInfo.getFirstAltPos : argInfo.arity] do
           pargs ← pargs.modifyM i (pushMatchInLambda cm cargs idx)
         -- NOTE: we also need to set the return type for pulled over match
         -- to meet the return type of the embedded match.
         let idxType := argInfo.getFirstDiscrPos - 1
-        let retType := getLambdaBody cargs[mInfo.getFirstDiscrPos - 1]!
+        let retType := getAppliedMatchType cargs[mInfo.getFirstDiscrPos - 1]! (cargs.size - mInfo.arity)
         pargs ← pargs.modifyM idxType (updateMatchReturnType retType)
         let pInfo ← getFunEnvInfo argInfo.nameExpr
         if resolveArgs

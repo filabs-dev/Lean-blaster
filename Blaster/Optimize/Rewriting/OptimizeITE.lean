@@ -208,6 +208,95 @@ def diteFactorize? (a : Expr) (t : Expr) (e : Expr) : TranslateEnvT (Option Expr
       else return none
   | _, _ => return none
 
+
+private partial def isCstPropMatchAux (stack : List Expr) : TranslateEnvT Bool := do
+  match stack with
+  | [] => return true
+  | p :: xs =>
+    if isPropCtor p then isCstPropMatchAux xs
+    else
+      match p with
+      | Expr.app f (.lam ..) =>
+          let some mInfo ← isMatcher? f.getAppFn | return false
+          -- NOTE: we also need to cater for function as return type,
+          -- i.e., match expression returns a function.
+          if p.getAppNumArgs > mInfo.arity then return false
+          else isCstPropMatchAux (updateStackWithMatchRhs mInfo xs p (mInfo.arity - 1))
+      | _ => return false
+
+  where
+    updateStackWithMatchRhs
+      (mInfo : MatchInfo) (stack : List Expr) (e : Expr) (idx : Nat) : List Expr :=
+      if idx < mInfo.getFirstAltPos then stack
+      else
+        match e with
+        | Expr.app f a => updateStackWithMatchRhs mInfo ((getLambdaBody a) :: stack) f (idx - 1)
+        | _ => stack -- cannot happen
+
+/--  Return `true` only when
+      isPropCtor p ∨
+      ( p := match e₁, ..., eₙ with
+              | p₍₁₎₍₁₎, ..., p₍₁₎₍ₙ₎ => t₁
+              ...
+              | p₍ₘ₎₍₁₎, ..., p₍ₘ₎₍ₙ₎ => tₘ
+        ∧ ∀ i ∈ [1..m], isCstPropMatch t₁ )
+-/
+@[always_inline, inline]
+def isCstPropMatch (p : Expr) : TranslateEnvT Bool := isCstPropMatchAux [p]
+
+
+/-- Given a `Solve.dite'` expression of the form `sif h : c then e1 else e2` apply the following constant
+    propagation rule:
+
+    - When isCstPropMatch c ∧
+           c := match₂ f₁, ..., fₚ with
+                | p₍₁₎₍₁₎, ..., p₍₁₎₍ₚ₎ => t₁
+                ...
+                | p₍ₘ₎₍₁₎, ..., p₍ₘ₎₍ₚ₎ => tₘ
+
+               ∀ k ∈ [1..m],
+                (i ≠ j → g₍ₖ₎₍ᵢ₎ = eᵢ) ∧ (i = j → g₍ₖ₎₍ᵢ₎ = tₖ)
+       Return
+         `match₂ f₁, ..., fₚ with
+          | p₍₁₎₍₁₎, ..., p₍₁₎₍ₚ₎ => sif h : t₁ then e1 else e2
+          ...
+          | p₍ₘ₎₍₁₎, ..., p₍ₘ₎₍ₚ₎ => sif h : tₘ then e1 else e2`
+
+-/
+def constDITEPropagation? (dargs : Array Expr) : TranslateEnvT (Option Expr) := do
+  let c := dargs[1]!
+  if !(← isCstPropMatch c) then return none
+  else
+    let iteType := dargs[0]!
+    let t := dargs[2]!
+    let e := dargs[3]!
+    isMatchConst? c iteType t e
+
+  where
+    @[always_inline, inline]
+    pushDiteInLambda (thn : Expr) (els : Expr) (rhs : Expr) : TranslateEnvT Expr := do
+       -- NOTE: we can safely telescope as isCstPropMatch guarantees match rhs are Prop literals
+       -- NOTE: we also push the extra arguments applied to the pushed ite
+       applyOnLambdaBody rhs (fun body => do
+                                  match body with
+                                  | Expr.const ``True _ => mkAppRangeExpr (← mkAppExpr thn (← mkTrueIntro)) 4 dargs.size dargs
+                                  | _ => mkAppRangeExpr (← mkAppExpr els (← mkNotFalse)) 4 dargs.size dargs)
+
+    @[always_inline, inline]
+    isMatchConst? (m : Expr) (iteType : Expr) (thn : Expr) (els : Expr) : TranslateEnvT (Option Expr) := do
+      if let some argInfo ← isMatcher? m.getAppFn then
+        -- NOTE: extra arguments are push within the ite expression.
+        let mut pargs := m.getAppArgs
+        for i in [argInfo.getFirstAltPos : argInfo.arity] do
+          pargs ← pargs.modifyM i (pushDiteInLambda thn els)
+        -- NOTE: we also need to set the return type for pulled over match to meet the Dite type.
+        let idxType := argInfo.getFirstDiscrPos - 1
+        let iteType := iteType.getForallBodyMaxDepth (dargs.size - 4)
+        pargs ← pargs.modifyM idxType (updateMatchReturnType iteType)
+        mkAppNExpr argInfo.nameExpr pargs
+      else return none
+
+
 /-- Apply the following simplification/normalization rules on `Solve.dite'` in the given order only when args.size ≥ 4:
      - sif h : True then e1 else e2 ==> applyExtraArgs e1 -- TODO: consider proof reconstruction
 
@@ -220,6 +309,8 @@ def diteFactorize? (a : Expr) (t : Expr) (e : Expr) : TranslateEnvT (Option Expr
            (if ∃ e := h' ∈ hypothesisContext.hypothesisMap ∧ e = ¬ c)
 
      - sif h : c then e1 else e2 ==> r (if some r ← iteSimp? c e1 e2)
+
+     - sif h : c then e1 else e2 ==> r (if some r ← constDITEPropagation? args)
 
      - sif h : c then e1 else e2 ==> (h : c → e1) ∧ (h : ¬ c → e2) (if Type(e1) = Prop)
          -- TO BE REMOVED: when performing normalization at the implication level
@@ -256,6 +347,7 @@ def optimizeDITEChoice (f : Expr) (args : Array Expr) : TranslateEnvT (Option Ex
  if let some r ← iteSimp? c t e then
     resetRestart
     return ← applyExtraArgs r -- extra args triggered only when then and else are returning the same function.
+ if let some r ← constDITEPropagation? args then return r
  -- NOTE: no need to consider extra args for diteToProp as ite is not a function
  if let some r ← diteToPropExpr? iteType c t e then return r
  isITESwap? f args
