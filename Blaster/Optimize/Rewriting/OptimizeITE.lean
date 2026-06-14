@@ -328,7 +328,7 @@ def constDITEPropagation? (dargs : Array Expr) : TranslateEnvT (Option Expr) := 
     i.e., then and else terms still have to be optimized (see DiteChoiceWaitForCond logic in `optimizeStack`).
 
     Assume that f = Expr.const ``Blaster.dite'
-    Assume that normChoiceApplication has been applied first to push extra arguments in then/else expression.
+    Assume that `normChoiceApplication` has already applied to push extra arguments in then/else expression.
 -/
 def optimizeDITEChoice (f : Expr) (args : Array Expr) : TranslateEnvT (Option Expr) := do
  if args.size < 4 then return none
