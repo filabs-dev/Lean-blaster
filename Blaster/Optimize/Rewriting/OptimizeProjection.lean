@@ -53,17 +53,20 @@ def optimizeProjection? (n : Name) (idx : Nat) (s : Expr) : TranslateEnvT (Optio
       applyOnLambdaBoundedBody rhs nbParams (fun body => mkProjExpr typeName idx body)
 
     matchProj? (typeName : Name) (idx : Nat) (struct : Expr) : TranslateEnvT (Option Expr) := do
-      let (f, args) := getAppFnWithArgs struct
-      let some argInfo ← isMatcher? f | return none
-      let idxType := argInfo.getFirstDiscrPos - 1
-      let alts ← getMatchAlts args argInfo
-      let mut pargs := args
-      for i in [argInfo.getFirstAltPos : argInfo.arity] do
-        let altIdx := i - argInfo.getFirstAltPos
-        pargs ← pargs.modifyM i (updateRhsWithProj typeName idx alts[altIdx]!.getNumHeadForalls)
-      -- update ret type for pulled over match
-      let ptype ← inferTypeEnv (← mkProjExpr n idx s)
-      pargs ← pargs.modifyM idxType (updateMatchReturnType ptype)
-      mkAppNExpr argInfo.nameExpr pargs
+      match struct with
+      | .app _ (.lam ..) => -- hack to only consider match
+        let (f, args) := getAppFnWithArgs struct
+        let some argInfo ← isMatcher? f | return none
+        let idxType := argInfo.getFirstDiscrPos - 1
+        let alts ← getMatchAlts args argInfo
+        let mut pargs := args
+        for i in [argInfo.getFirstAltPos : argInfo.arity] do
+          let altIdx := i - argInfo.getFirstAltPos
+          pargs ← pargs.modifyM i (updateRhsWithProj typeName idx alts[altIdx]!.getNumHeadForalls)
+        -- update ret type for pulled over match
+        let ptype ← inferTypeEnv (← mkProjExpr n idx s)
+        pargs ← pargs.modifyM idxType (updateMatchReturnType ptype)
+        mkAppNExpr argInfo.nameExpr pargs
+      | _ => return none
 
 end Blaster.Optimize
