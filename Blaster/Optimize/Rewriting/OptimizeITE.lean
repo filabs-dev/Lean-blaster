@@ -328,6 +328,7 @@ def constDITEPropagation? (dargs : Array Expr) : TranslateEnvT (Option Expr) := 
     i.e., then and else terms still have to be optimized (see DiteChoiceWaitForCond logic in `optimizeStack`).
 
     Assume that f = Expr.const ``Blaster.dite'
+    Assume that normChoiceApplication has been applied first to push extra arguments in then/else expression.
 -/
 def optimizeDITEChoice (f : Expr) (args : Array Expr) : TranslateEnvT (Option Expr) := do
  if args.size < 4 then return none
@@ -339,25 +340,18 @@ def optimizeDITEChoice (f : Expr) (args : Array Expr) : TranslateEnvT (Option Ex
  let c := args[1]!
  let t := args[2]!
  let e := args[3]!
- if let Expr.const ``True _ := c then return ← applyExtraArgs (← mkAppExpr t (← mkTrueIntro))
- if let Expr.const ``False _ := c then return ← applyExtraArgs (← mkAppExpr e (← mkNotFalse))
- if let some r ← diteReduce? c t then return ← applyExtraArgs r
- if let some r ← diteReduce? (← optimizeNot (← mkPropNotOp) #[c] (cacheResult := false)) e then
-   return ← applyExtraArgs r
+ if let Expr.const ``True _ := c then return ← mkAppExpr t (← mkTrueIntro)
+ if let Expr.const ``False _ := c then return ← mkAppExpr e (← mkNotFalse)
+ if let some r ← diteReduce? c t then return r
+ if let some r ← diteReduce? (← optimizeNot (← mkPropNotOp) #[c] (cacheResult := false)) e then return r
  if let some r ← iteSimp? c t e then
     resetRestart
-    return ← applyExtraArgs r -- extra args triggered only when then and else are returning the same function.
+    return r
  if let some r ← constDITEPropagation? args then return r
- -- NOTE: no need to consider extra args for diteToProp as ite is not a function
  if let some r ← diteToPropExpr? iteType c t e then return r
  isITESwap? f args
 
  where
-   @[always_inline, inline]
-   applyExtraArgs (e : Expr) : TranslateEnvT Expr :=
-     if args.size > 4 then
-       mkAppRangeExpr e 4 args.size args
-     else return e
 
    /-- Given `cond` and `t` the condition and then/else expression for a Blaster.dite' expression,
        perform the following:

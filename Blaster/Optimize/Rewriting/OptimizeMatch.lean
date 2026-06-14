@@ -285,6 +285,7 @@ def isPotentialMatchResult (x : MatchResult) : Bool :=
           - update cache with `m := none`
           - return `none`
     Assume that `m` is a match expression.
+    Assume that `normChoiceApplication` has already applied to push extra arguments in match rhs`
 -/
 def reduceMatch? (args : Array Expr) (mInfo : MatchInfo) (resolveArgs := false) : TranslateEnvT (Option BetaLambdaResult) := do
  let ⟨_, _, _, _, _, _, _, _, ⟨_, equalityMap⟩, _, _, _, _, _, _⟩ := (← get).optEnv
@@ -332,10 +333,7 @@ def reduceMatch? (args : Array Expr) (mInfo : MatchInfo) (resolveArgs := false) 
         let matchHit ← visit_discrs? lhs args mInfo.getFirstDiscrPos mInfo.getFirstAltPos .UnifyMatch
         if isUnifyMatchResult matchHit && !isPrevPotentialMatch then
           let betaRes ← betaLambdaEnv args[idx]! (← instantiateUnifiedMVars altsMeta.mvarArgs (← get).optEnv.mAssignments)
-          -- check if match applied to extra arguments
-          if mInfo.arity < args.size
-          then return some {betaRes with betaReduced := ← mkAppRangeExpr betaRes.betaReduced mInfo.arity args.size args}
-          else return betaRes
+          return betaRes
         else visit_alts? args alts (idx + 1) stop (isPrevPotentialMatch || isPotentialMatchResult matchHit)
 
     allMatchDiscrsAreCtor (args : Array Expr) (idx : Nat) (stop : Nat) : TranslateEnvT Bool := do
@@ -386,6 +384,7 @@ def reduceMatch? (args : Array Expr) (mInfo : MatchInfo) (resolveArgs := false) 
           | fp₍ₘ₎₍₁₎, ..., fp₍ₘ₎₍ₚ₎ =>
              match₁ g₍ₘ₎₍₁₎, ..., g₍ₘ₎₍ₙ₎ with ...`
 
+    Assume that `normChoiceApplication` has already applied to push extra arguments in match rhs`
 -/
 def constMatchPropagation?
   (cm : Expr) (cargs : Array Expr) (mInfo : MatchInfo) (resolveArgs := false) : TranslateEnvT (Option OptimizeStack) := do
@@ -410,12 +409,10 @@ def constMatchPropagation?
 
     pushMatchInLambda (f : Expr) (args : Array Expr) (idxDiscr : Nat) (e : Expr) : TranslateEnvT Expr := do
        -- NOTE: we can safely telescope as allDiscrsAreCstMatch guarantees match/ite are not functions
-       -- NOTE: we also push the extra arguments applied to the pushed match inside.
        lambdaTelescope e fun fvars body => do
          mkLambdaFVarsExpr fvars (← mkAppRangeExprWithSetAt f 0 args.size args idxDiscr body)
 
     pushMatchInDIteExpr (f : Expr) (args : Array Expr) (idxDiscr : Nat) (e : Expr) : TranslateEnvT Expr := do
-      -- NOTE: we also push the extra arguments applied to the pushed match inside.
       match e with
       | Expr.lam n t body bi =>
            if body.hasLooseBVars
@@ -428,8 +425,7 @@ def constMatchPropagation?
       if let some (_psort, pcond, e1, e2) := dite'? cargs[idx]! then
         -- NOTE: we also need to set the sort type for the pulled dite to meet
         -- the return type of the embedded match
-        -- NOTE: extra arguments are push within the ite expression.
-        let retType := getAppliedMatchType cargs[mInfo.getFirstDiscrPos - 1]! (cargs.size - mInfo.arity)
+        let retType := getAppliedMatchType cargs[mInfo.getFirstDiscrPos - 1]! 0
         let e1' ← pushMatchInDIteExpr cm cargs idx e1
         let e2' ← pushMatchInDIteExpr cm cargs idx e2
         let dite_op ← mkBlasterDIteOp
@@ -446,15 +442,13 @@ def constMatchPropagation?
     @[always_inline, inline]
     isMatchArg (idx : Nat) : TranslateEnvT (Option OptimizeStack) := do
       if let some argInfo ← isMatcher? cargs[idx]!.getAppFn then
-        -- NOTE: we also need to cater for function as return type,
-        -- i.e., match expression returns a function. Hence, extra arguments are push within the pushed match
         let mut pargs := cargs[idx]!.getAppArgs
         for i in [argInfo.getFirstAltPos : argInfo.arity] do
           pargs ← pargs.modifyM i (pushMatchInLambda cm cargs idx)
         -- NOTE: we also need to set the return type for pulled over match
         -- to meet the return type of the embedded match.
         let idxType := argInfo.getFirstDiscrPos - 1
-        let retType := getAppliedMatchType cargs[mInfo.getFirstDiscrPos - 1]! (cargs.size - mInfo.arity)
+        let retType := getAppliedMatchType cargs[mInfo.getFirstDiscrPos - 1]! 0
         pargs ← pargs.modifyM idxType (updateMatchReturnType retType)
         let pInfo ← getFunEnvInfo argInfo.nameExpr
         if resolveArgs

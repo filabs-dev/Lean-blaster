@@ -17,7 +17,7 @@ partial def optimizeExprAux (stack : List OptimizeStack) : TranslateEnvT Expr :=
   | .InitOptimizeExpr e mvarDecls :: xs =>
       match (← isInOptimizeEnvCache e xs mvarDecls) with
       | Sum.inl i_stack =>
-          trace[Optimize.expr] "optimizing {← ppExpr e}"
+          -- trace[Optimize.expr] "optimizing {← ppExpr e}"
           match e with
           | Expr.fvar _ =>
               match (← normFVar e i_stack) with
@@ -100,7 +100,12 @@ partial def optimizeExprAux (stack : List OptimizeStack) : TranslateEnvT Expr :=
 
   | .AppOptimizeImplicitArgs f args idx startIdx stopIdx pInfo :: xs =>
        if idx ≥ stopIdx then
-         if isBlasterDiteConst f && args.size ≥ 2 then
+         -- normalizing ite/match function application first to
+         -- avoid handling extra args in optimizeDITEChoice, matchReductiona and funPropagation
+         if let some re ← normChoiceApplication? f args then
+           -- trace[Optimize.normChoiceApp] "normalizing choice application {reprStr f} {reprStr args} => {reprStr re}"
+           optimizeExprAux (re :: xs)
+         else if isBlasterDiteConst f && args.size ≥ 2 then
            -- applying choice reduction to avoid optimizing unreachable arguments in Blaster.dite'
            let condOpt := .InitOptimizeExpr args[1]!
            optimizeExprAux (condOpt :: .DiteChoiceWaitForCond f args pInfo :: xs)
@@ -127,12 +132,8 @@ partial def optimizeExprAux (stack : List OptimizeStack) : TranslateEnvT Expr :=
 
   | .AppOptimizeExplicitArgs f args idx stopIdx pInfo mInfo :: xs =>
        if idx ≥ stopIdx then
-         -- normalizing ite/match function application
-         if let some re ← normChoiceApplication? f args then
-           -- trace[Optimize.normChoiceApp] "normalizing choice application {reprStr f} {reprStr args} => {reprStr re}"
-           optimizeExprAux (re :: xs)
          -- apply match normalization rules
-         else if let some argInfo := mInfo then
+         if let some argInfo := mInfo then
            match (← optimizeMatch f args argInfo xs) with
            | Sum.inr e' => return e'
            | Sum.inl stack' => optimizeExprAux stack'

@@ -51,7 +51,7 @@ def normChoiceApplication?
       -- NOTE: We expect that the ite sort is of form ∀ α₀ → ... → αₙ to avoid type inference,
       -- which is costly.
       let dite_args := dite_args.set! 0 (args[0]!.getForallBodyMaxDepth (args.size - 4))
-      return some (.AppOptimizeExplicitArgs f dite_args 2 4 (← getFunEnvInfo f) none)
+      return some (.AppOptimizeImplicitArgs f dite_args 4 0 4 (← getFunEnvInfo f))
 
     mkAppInRhs (args : Array Expr) (beginIdx endIdx : Nat) (nbParams : Nat) (rhs : Expr) : TranslateEnvT Expr := do
       applyOnLambdaBoundedBody rhs nbParams (fun body => mkAppRangeExpr body beginIdx endIdx args)
@@ -70,9 +70,7 @@ def normChoiceApplication?
         margs ← margs.modifyM i (mkAppInRhs args argInfo.arity args.size alts[altIdx]!.getNumHeadForalls)
       -- update match return type
       margs ← margs.modifyM idxType (updateMatchReturnType retType)
-      return some (.AppOptimizeExplicitArgs
-                    f margs argInfo.getFirstAltPos
-                    argInfo.arity (← getFunEnvInfo f) argInfo)
+      return some (.AppOptimizeImplicitArgs f margs argInfo.arity 0 argInfo.arity (← getFunEnvInfo f))
 
 /-- Apply the following propagation rules on any function application `fn e₁ ... eₙ`
     only when fn := Expr.const n l ∧ n ≠ Blaster.dite' ∧ propagate fn e₁ ... eₙ

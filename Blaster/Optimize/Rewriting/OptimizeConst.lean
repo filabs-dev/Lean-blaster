@@ -26,10 +26,29 @@ partial def normLevel (l : Level) : TranslateEnvT Level := do
       let some l := getLevelMVarAssignmentExp (← getMCtx) m
         | throwEnvError "normLevel: level assignment expected for meta variables {reprStr m}"
       normLevel l
- | .succ l' => return .succ (← normLevel l')
- | .max l1 l2 => return .max (← normLevel l1) (← normLevel l2)
- | .imax l1 l2 => return .imax (← normLevel l1) (← normLevel l2)
+ | .succ l' =>
+      let r ← normLevel l'
+      if levelEq r l' then return l else return .succ r
+ | .max l1 l2 =>
+      let r1 ← normLevel l1
+      let r2 ← normLevel l2
+      if levelEq r1 l1 && levelEq r2 l2 then return l else return .max r1 r2
+ | .imax l1 l2 =>
+      let r1 ← normLevel l1
+      let r2 ← normLevel l2
+      if levelEq r1 l1 && levelEq r2 l2 then return l else return .imax r1 r2
  | _ => return l -- case for .param and .zero
+
+/-- Normalize each level in `xs`, returning `xs` itself (no reallocation)
+    when no level changes — the common case when no level mvars are present. -/
+partial def normLevels (xs : List Level) : TranslateEnvT (List Level) := do
+  match xs with
+  | [] => return xs
+  | x :: rest =>
+      let x' ← normLevel x
+      let rest' ← normLevels rest
+      if levelEq x' x && levelsEq rest' rest then return xs
+      else return x' :: rest'
 
 /-- Given `e := Expr.const n l, apply the following normalization rule:
      - When `n := Nat.zero` return `Expr.lit (Literal.natVal 0)`
@@ -107,7 +126,10 @@ def normConst (e : Expr) (stack : List OptimizeStack) : TranslateEnvT OptimizeCo
     /-- Normalizing level in Expr.const due to normalization perform on sort (see normSort in Basic) -/
     @[always_inline, inline]
     normConstLevel (n : Name) (xs : List Level) : TranslateEnvT Expr := do
-      mkExpr (Expr.const n (← xs.mapM normLevel))
+      let ls ← normLevels xs
+      -- reuse the original node when levels are unchanged (avoids allocating
+      -- a fresh const just to probe the hash-cons cache)
+      if levelsEq ls xs then mkExpr e else mkExpr (Expr.const n ls)
 
     /-- Apply the following normalization rules on opaque functions:
          - Nat.pred ==> λ n => n - 1
