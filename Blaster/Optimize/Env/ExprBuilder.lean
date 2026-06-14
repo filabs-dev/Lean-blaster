@@ -284,9 +284,15 @@ def assertShared (e : Expr) : TranslateEnvT Bool := do
   | some r => return exprEq r.expr e
   | none => return false
 
-/-- `mkAppExpr f a constructs the application `f a` and cache the result. -/
-def mkAppExpr (f : Expr) (a : Expr) : TranslateEnvT Expr :=
-  mkExpr (.app f a)
+/-- `mkAppExpr f a constructs the application `f a` and cache the result.
+    The cache is probed from the components, so no node is allocated on a hit. -/
+def mkAppExpr (f : Expr) (a : Expr) : TranslateEnvT Expr := do
+  match findSharedApp? (← get).optEnv.hashConsCache f a with
+  | some e => return e.expr
+  | none =>
+      let e := Expr.app f a
+      updateHashConsCache e
+      return e
 
 /-- `mkApp2Expr f a₁ a₂ constructs the application `f a₁ a₂` and cache the result. -/
 def mkApp2Expr (f : Expr) (a1 a2 : Expr) : TranslateEnvT Expr := do
@@ -348,24 +354,49 @@ def mkBVarExpr (idx : Nat) : TranslateEnvT Expr :=
   mkExpr (.bvar idx)
 
 @[always_inline, inline]
-def mkMDataExpr (d : MData) (e : Expr) : TranslateEnvT Expr :=
-  mkExpr (.mdata d e)
+def mkMDataExpr (d : MData) (e : Expr) : TranslateEnvT Expr := do
+  match findSharedMData? (← get).optEnv.hashConsCache d e with
+  | some r => return r.expr
+  | none =>
+      let r := Expr.mdata d e
+      updateHashConsCache r
+      return r
 
 @[always_inline, inline]
-def mkProjExpr (n : Name) (i : Nat) (s : Expr) : TranslateEnvT Expr :=
-  mkExpr (.proj n i s)
+def mkProjExpr (n : Name) (i : Nat) (s : Expr) : TranslateEnvT Expr := do
+  match findSharedProj? (← get).optEnv.hashConsCache n i s with
+  | some r => return r.expr
+  | none =>
+      let r := Expr.proj n i s
+      updateHashConsCache r
+      return r
 
 @[always_inline, inline]
-def mkLambdaExpr (x : Name) (bi : BinderInfo) (t : Expr) (b : Expr) : TranslateEnvT Expr :=
-  mkExpr (.lam x t b bi)
+def mkLambdaExpr (x : Name) (bi : BinderInfo) (t : Expr) (b : Expr) : TranslateEnvT Expr := do
+  match findSharedLambda? (← get).optEnv.hashConsCache t b with
+  | some r => return r.expr
+  | none =>
+      let r := Expr.lam x t b bi
+      updateHashConsCache r
+      return r
 
 @[always_inline, inline]
-def mkForallExpr (x : Name) (bi : BinderInfo) (t : Expr) (b : Expr) : TranslateEnvT Expr :=
-  mkExpr (.forallE x t b bi)
+def mkForallExpr (x : Name) (bi : BinderInfo) (t : Expr) (b : Expr) : TranslateEnvT Expr := do
+  match findSharedForall? (← get).optEnv.hashConsCache t b with
+  | some r => return r.expr
+  | none =>
+      let r := Expr.forallE x t b bi
+      updateHashConsCache r
+      return r
 
 @[always_inline, inline]
-def mkLetExpr (x : Name) (t : Expr) (v : Expr) (b : Expr) (nondep : Bool := false) : TranslateEnvT Expr :=
-  mkExpr (.letE x t v b nondep)
+def mkLetExpr (x : Name) (t : Expr) (v : Expr) (b : Expr) (nondep : Bool := false) : TranslateEnvT Expr := do
+  match findSharedLet? (← get).optEnv.hashConsCache v b with
+  | some r => return r.expr
+  | none =>
+      let r := Expr.letE x t v b nondep
+      updateHashConsCache r
+      return r
 
 @[always_inline, inline]
 def _root_.Lean.Expr.updateAppExpr! (e : Expr) (newFn : Expr) (newArg : Expr) : TranslateEnvT Expr := do

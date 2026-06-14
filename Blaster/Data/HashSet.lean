@@ -106,6 +106,29 @@ instance : Inhabited (HashSet α) := ⟨∅⟩
 @[inline] def get? (s : HashSet α) (a : α) : Option α :=
   unsafe getImpl s a
 
+@[specialize] private unsafe def getByImpl (s : HashSet α) (h : UInt64) (eq : α → Bool) : Option α :=
+  let h := scramble h
+  let frag := fragOf h
+  let mask := s.ctrl.usize - 1
+  let rec go (i : USize) : Option α :=
+    let c := s.ctrl.uget i lcProof
+    if c == 0 then none
+    else if c == frag then
+      let x := s.data.uget i lcProof
+      if eq x then some x
+      else go ((i + 1) &&& mask)
+    else
+      go ((i + 1) &&& mask)
+  go (h.toUSize &&& mask)
+
+/-- Probe the set with a *precomputed* hash `h` and a predicate `eq` that must
+    accept exactly the elements whose `Hashable` hash is `h` and that are
+    `BEq`-equal to the (possibly not yet constructed) key. This allows callers
+    to look up a composite element without allocating it first.
+    `O(1)` expected. -/
+@[inline] def getBy? (s : HashSet α) (h : UInt64) (eq : α → Bool) : Option α :=
+  unsafe getByImpl s h eq
+
 /-! ## `insert` -/
 
 /-- Rehash all *live* entries (tombstones are dropped). If the live load

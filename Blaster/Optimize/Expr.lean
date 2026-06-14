@@ -84,6 +84,74 @@ instance : BEq SharedExpr where
 instance : Coe Expr SharedExpr where
  coe e := ⟨e⟩
 
+/-! ### Allocation-free hash-cons probes
+
+The functions below look up a *composite* expression in a hash-cons set from
+its components, without first allocating the candidate node (`Expr.app f a`,
+`Expr.lam ..`, etc.). On a cache hit — the common case during optimization —
+this avoids the construction (and immediate destruction) of a fresh `Expr`
+node that exists only to serve as a probe key.
+
+Each probe must compute exactly `sharedHash` of the would-be node and test
+exactly `sharedEq` against stored elements.
+-/
+
+/-- Find the canonical `.app f a` in a hash-cons set, if present. -/
+@[always_inline, inline]
+def findSharedApp? (s : Blaster.Data.HashSet.HashSet SharedExpr) (f a : Expr) : Option SharedExpr :=
+  s.getBy? (mixHash (hashChild f) (hashChild a))
+  (fun x => match x.expr with
+            | .app f' a' => exprEq f f' && exprEq a a'
+            | _ => false)
+
+/-- Find a canonical `.lam _ d b _` (binder name/info ignored, matching `sharedEq`). -/
+@[always_inline, inline]
+def findSharedLambda? (s : Blaster.Data.HashSet.HashSet SharedExpr) (d b : Expr) : Option SharedExpr :=
+  s.getBy? (mixHash (hashChild d) (hashChild b))
+  (fun x => match x.expr with
+            | .lam _ d' b' _ => exprEq d d' && exprEq b b'
+            | _ => false)
+
+/-- Find a canonical `.forallE _ d b _` (binder name/info ignored, matching `sharedEq`). -/
+@[always_inline, inline]
+def findSharedForall? (s : Blaster.Data.HashSet.HashSet SharedExpr) (d b : Expr) : Option SharedExpr :=
+  s.getBy? (mixHash (hashChild d) (hashChild b))
+  (fun x => match x.expr with
+            | .forallE _ d' b' _ => exprEq d d' && exprEq b b'
+            | _ => false)
+
+/-- Find a canonical `.letE _ _ v b _` (name/type ignored, matching `sharedEq`). -/
+@[always_inline, inline]
+def findSharedLet? (s : Blaster.Data.HashSet.HashSet SharedExpr) (v b : Expr) : Option SharedExpr :=
+  s.getBy? (mixHash (hashChild v) (hashChild b))
+  (fun x => match x.expr with
+            | .letE _ _ v' b' _ => exprEq v v' && exprEq b b'
+            | _ => false)
+
+/-- Find the canonical `.proj n i b` in a hash-cons set, if present. -/
+@[always_inline, inline]
+def findSharedProj? (s : Blaster.Data.HashSet.HashSet SharedExpr) (n : Name) (i : Nat) (b : Expr) : Option SharedExpr :=
+  s.getBy? (mixHash (mixHash (hash n) (hash i)) (hashChild b))
+    (fun x => match x.expr with
+              | .proj n' i' b' => n' == n && i' == i && exprEq b b'
+              | _ => false)
+
+/-- Find a canonical `.mdata d b` with the given data and child, if present. -/
+@[always_inline, inline]
+def findSharedMData? (s : Blaster.Data.HashSet.HashSet SharedExpr) (d : MData) (b : Expr) : Option SharedExpr :=
+  s.getBy? (mixHash 13 (hashChild b))
+  (fun x => match x.expr with
+            | .mdata d' b' => exprEq b b' && d' == d
+            | _ => false)
+
+/-- Physical equality for `Level`. -/
+@[inline] def levelEq (l1 : Level) (l2 : Level) : Bool :=
+  unsafe ptrEq l1 l2
+
+/-- Physical equality for `List Level`. -/
+@[inline] def levelsEq (l1 : List Level) (l2 : List Level) : Bool :=
+  unsafe ptrEq l1 l2
+
 
 structure PtrName where
   name : Name
