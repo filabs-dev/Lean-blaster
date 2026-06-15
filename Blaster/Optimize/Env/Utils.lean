@@ -65,10 +65,18 @@ def isGlobalContext (env : TranslateEnv) : Bool :=
 -/
 @[always_inline, inline]
 def updateOptimizeEnvCache (a : Expr) (b : Expr) (isGlobal : Bool) : TranslateEnvT Unit := do
-  trace[Optimize.cacheExpr] "cacheExpr {← ppExpr a} ===> {← ppExpr b}"
-  if isGlobal
-  then updateGlobalRewriteCache a b
-  else updateLocalRewriteCache a b
+  -- trace[Optimize.cacheExpr] "cacheExpr {← ppExpr a} ===> {← ppExpr b}"
+  if exprEq a b then
+    if a.hasFVar then
+      if isGlobal
+      then updateGlobalRewriteCache a b (insertIfNew := true)
+      else updateLocalRewriteCache a b (insertIfNew := true)
+    else
+      updateGlobalRewriteCache a b (insertIfNew := true)
+  else
+    if isGlobal
+    then updateGlobalRewriteCache a b
+    else updateLocalRewriteCache a b
 
 /-- Perform the following:
       - When isGlobal

@@ -119,18 +119,25 @@ def restoreMVarDecls (optDecls : Option MVarIdDecls) : TranslateEnvT Unit :=
           let mAssignments := updateAssignments 0 mdecls.size mdecls mAssignments
           ⟨o1, o2, o3, o4, o5, o6, o7, o8, o9, o10, o11, o12, o13, o14, mAssignments⟩
 
-def isInEqualityMap (e : Expr) : TranslateEnvT Expr := do
-  match (← get).optEnv.hypothesisContext.equalityMap.get? e with
-  | none => return e
-  | some b => return b
+def isInEqualityMap (e : Expr) (isGlobal : Bool) : TranslateEnvT Expr := do
+  if isGlobal then return e
+  else
+    let equalityMap := (← get).optEnv.hypothesisContext.equalityMap
+    if equalityMap.size == 0 then return e
+    else
+      match equalityMap.get? e with
+      | none => return e
+      | some b => return b
 
 def stackContinuity (stack : List OptimizeStack) (optExpr : Expr) (skipCache := false) : TranslateEnvT OptimizeContinuity := do
   match stack with
   | [] => return Sum.inr optExpr
 
   | .InitOptimizeReturn e isGlobal mvarDecls :: xs =>
-       let optExpr ← isInEqualityMap optExpr
-       if !skipCache && !e.hasMVar then updateOptimizeEnvCache e optExpr isGlobal
+       let optExpr ← isInEqualityMap optExpr isGlobal
+       if !skipCache then
+         updateOptimizeEnvCache optExpr optExpr isGlobal
+         if !e.hasMVar then updateOptimizeEnvCache e optExpr isGlobal
        -- else if !skipCache then updateOptimizeEnvCache optExpr optExpr isGlobal
        restoreMVarDecls mvarDecls
        match xs with
@@ -353,7 +360,11 @@ def stackContinuity (stack : List OptimizeStack) (optExpr : Expr) (skipCache := 
            | Expr.mvar _ => visit' (idx + 1) offset stop extra_args args (pargs.push (getEnvMVarValue' p mAssignments))
            | _ => visit' (idx + 1) offset stop extra_args args (pargs.push p)
       let extra_size := extra_args.size
-      if extra_size == 0 then
+      if mAssignments.size == 0 then
+        -- no mvar assignments: resolution is the identity, only concatenation remains
+        if extra_size == 0 then return args
+        else return extra_args ++ args
+      else if extra_size == 0 then
         return visit 0 args.size args
       else
         let stop := extra_size + args.size

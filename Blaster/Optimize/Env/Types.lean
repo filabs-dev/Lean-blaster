@@ -780,18 +780,24 @@ macro_rules
 
 /-- Update global rewrite cache with `a := b`. -/
 @[always_inline, inline]
-def updateGlobalRewriteCache (a : Expr) (b : Expr) : TranslateEnvT Unit := do
+def updateGlobalRewriteCache (a : Expr) (b : Expr) (insertIfNew := false) : TranslateEnvT Unit := do
   modifyOptEnv
     fun ⟨o1, globalRewriteCache, o3, o4, o5, o6, o7, o8, o9, o10, o11, o12, o13, o14, o15⟩ =>
-      ⟨o1, globalRewriteCache.insert a b|>.insertIfNew b b, o3, o4, o5, o6, o7, o8, o9, o10, o11, o12, o13, o14, o15⟩
+       if insertIfNew then
+        ⟨o1, globalRewriteCache.insertIfNew a b, o3, o4, o5, o6, o7, o8, o9, o10, o11, o12, o13, o14, o15⟩
+       else
+        ⟨o1, globalRewriteCache.insert a b, o3, o4, o5, o6, o7, o8, o9, o10, o11, o12, o13, o14, o15⟩
 
 
 /-- Update local rewrite cache with `a := b`. -/
 @[always_inline, inline]
-def updateLocalRewriteCache (a : Expr) (b : Expr) : TranslateEnvT Unit :=
+def updateLocalRewriteCache (a : Expr) (b : Expr) (insertIfNew := false) : TranslateEnvT Unit :=
   modifyOptEnv
     fun ⟨o1, o2, localRewriteCache, o4, o5, o6, o7, o8, o9, o10, o11, o12, o13, o14, o15⟩ =>
-        ⟨o1, o2, localRewriteCache.insert a b|>.insertIfNew b b, o4, o5, o6, o7, o8, o9, o10, o11, o12, o13, o14, o15⟩
+        if insertIfNew then
+          ⟨o1, o2, localRewriteCache.insertIfNew a b, o4, o5, o6, o7, o8, o9, o10, o11, o12, o13, o14, o15⟩
+        else
+          ⟨o1, o2, localRewriteCache.insert a b, o4, o5, o6, o7, o8, o9, o10, o11, o12, o13, o14, o15⟩
 
 
 /-- Update synthesize decidable instance cache with `a := b`. -/
