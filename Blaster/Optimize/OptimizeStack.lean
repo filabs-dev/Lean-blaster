@@ -47,7 +47,7 @@ inductive OptimizeStack where
  | DiteChoiceWaitForCond (f : Expr) (args : Array Expr) (pInfo : FunEnvInfo)
  | MatchChoiceOptimizeDiscrs (f : Expr) (args : Array Expr) (pInfo : FunEnvInfo)
                              (idx : Nat) (mInfo : MatchInfo)
- | LambdaWaitForType (n : Name) (bi : BinderInfo) (body : Expr) (inDite : Bool)
+ | LambdaWaitForType (n : Name) (bi : BinderInfo) (body : Expr) (inDite : Bool) (origType : Expr)
  | LambdaWaitForBody (x : Expr) (hctx : Option HypsStackContext)
  | MatchRhsLambdaWaitForType (n : Name) (bi : BinderInfo) (body : Expr)
  | MatchRhsLambdaNext (e : Expr)
@@ -256,13 +256,15 @@ def stackContinuity (stack : List OptimizeStack) (optExpr : Expr) (skipCache := 
        -- continuity with optimizing the next discriminator
        return Sum.inl (.MatchChoiceOptimizeDiscrs f (args.set! idx optExpr) pInfo (idx + 1) mInfo :: xs)
 
-  | .LambdaWaitForType n bi body inDite :: xs =>
+  | .LambdaWaitForType n bi body inDite origType :: xs =>
        -- optExpr corresponds to optimized lambda type
-       withLocalDecl' n bi optExpr fun x => do
+       -- for dite' branch binders keep the original type so it stays defeq to the dite' condition
+       let binderType ← if inDite then instantiateSharedMVars origType else pure optExpr
+       withLocalDecl' n bi binderType fun x => do
          let bodyOpt := .InitOptimizeExpr (← instantiateShared1 body x)
          if inDite then
            let ⟨_, ⟨_, _, localRewriteCache, _, _, _, _, _, hypothesisContext, _, _, _, _, _, _⟩⟩ ← get
-           let hypsUpdated ← addHypotheses optExpr x
+           let hypsUpdated ← addHypotheses binderType x
            let hypsCtx ← mkHypStackContext hypsUpdated hypothesisContext localRewriteCache
            return Sum.inl (bodyOpt :: .LambdaWaitForBody x hypsCtx :: xs)
          else return Sum.inl (bodyOpt :: .LambdaWaitForBody x none :: xs)

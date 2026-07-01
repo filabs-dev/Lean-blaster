@@ -223,13 +223,13 @@ partial def optimizeExprAux (stack : List OptimizeStack) : TranslateEnvT Expr :=
     optimizeLambda
       (n : Name) (t : Expr) (b : Expr) (bi : BinderInfo)
       (xs : List OptimizeStack) (inDite := false) : List OptimizeStack :=
-        .InitOptimizeExpr t :: .LambdaWaitForType n bi b inDite :: xs
+        .InitOptimizeExpr t :: .LambdaWaitForType n bi b inDite t :: xs
 
     @[always_inline, inline]
-    optimizeDiteArg (e : Expr) (stack : List OptimizeStack) : TranslateEnvT (List OptimizeStack) := do
+    optimizeDiteArg (binderType : Expr) (e : Expr) (stack : List OptimizeStack) : TranslateEnvT (List OptimizeStack) := do
       match e with
-      | Expr.lam n t b bi => return optimizeLambda n t b bi stack (inDite := true)
-      | Expr.mvar _ => optimizeDiteArg (← getMVarValue e) stack
+      | Expr.lam n _t b bi => return optimizeLambda n binderType b bi stack (inDite := true)
+      | Expr.mvar _ => optimizeDiteArg binderType (← getMVarValue e) stack
       | _ => return .InitOptimizeExpr e :: stack
 
     @[always_inline, inline]
@@ -239,8 +239,8 @@ partial def optimizeExprAux (stack : List OptimizeStack) : TranslateEnvT Expr :=
       if isBlasterDiteConst f then
          -- NOTE: optimization on Blaster.dite' cond already performed at this stage
          -- and idx starts as from 2 (see continuation for DiteChoiceWaitForCond)
-        if idx == 2 || idx == 3
-        then optimizeDiteArg args[idx]! stack
+        if idx == 2 then optimizeDiteArg args[1]! args[idx]! stack
+        else if idx == 3 then optimizeDiteArg (← mkAppExpr (← mkPropNotOp) args[1]!) args[idx]! stack
         else return (.InitOptimizeExpr args[idx]! :: stack)
       else if let some argInfo := mInfo then
          -- NOTE: optimization on discriminators already performed at this stage
